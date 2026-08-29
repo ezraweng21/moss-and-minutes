@@ -5,6 +5,8 @@ Vinext application on Cloudflare Workers, stores progress and login sessions in
 Cloudflare D1, and signs the owner in with Google. It has no OpenAI Sites runtime
 or `chatgpt.site` dependency.
 
+Live deployment: https://moss-and-minutes.ezwhallway.workers.dev
+
 ## What this setup provides
 
 - A normal source repository that can remain private on GitHub.
@@ -47,8 +49,9 @@ In Google Cloud Console:
 2. Create an OAuth 2.0 Client ID with application type **Web application**.
 3. Add `http://localhost:3000/auth/google/callback` as a development authorized
    redirect URI.
-4. Add `https://YOUR-PRODUCTION-DOMAIN/auth/google/callback` as the production
-   authorized redirect URI. The scheme, host, port, and path must match exactly.
+4. Add `https://moss-and-minutes.ezwhallway.workers.dev/auth/google/callback`
+   as the production authorized redirect URI. The scheme, host, port, and path
+   must match exactly.
 5. If the consent screen is in testing mode, add the owner email as a test user.
 
 The app requests only `openid email profile`; it does not retain Google access or
