@@ -5,6 +5,7 @@ Moss & Minutes is a focus timer that grows one detailed, explorable storybook co
 - Live Worker: https://moss-and-minutes.ezwhallway.workers.dev
 - Source hosting: designed for a private GitHub repository
 - World: one connected, bounded continent roughly 150 metres across
+- Exploration: responsive desktop and touch controls, walk/run movement, first person, and a living day/night cycle
 - Persistence: Cloudflare D1 for signed-in accounts, browser `localStorage` for guests
 - Authentication: private Google OpenID Connect flow, once configured
 
@@ -12,7 +13,9 @@ The repository can be private while the Worker URL remains reachable on the web.
 
 ## The current experience
 
-The earlier infinite-world experiment has been replaced by a deliberately bounded continent. Ten authored districts occupy permanent positions on one continuous terrain surface, with blended borders, biome-specific height rules, materials, ecology, atmosphere, and staged landmarks. Pip can walk between districts; selecting a district from the atlas starts the view there.
+The earlier infinite-world experiment has been replaced by a deliberately bounded continent. Ten authored districts occupy permanent positions on one continuous terrain surface, with blended terrain transitions, physical territory borders, biome-specific height rules, materials, ecology, atmosphere, and staged landmarks. Pip can walk or run between districts; selecting a district from the atlas starts the view there.
+
+The interface has been polished for narrow phones through wide desktop screens. The main layout avoids horizontal overflow, scene tools collapse at smaller breakpoints, and primary buttons, movement controls, camera controls, and timer adjustments use enlarged, touch-friendly targets. Keyboard, mouse, touch, and pointer-lock paths remain available without requiring a separate mobile build.
 
 A real timer session advances only the selected district. Each district has an independent twelve-chapter visual construction arc, for 120 visual chapters across the continent. Session and minute totals continue to accumulate after a district reaches chapter twelve, while its visual construction remains complete.
 
@@ -33,11 +36,12 @@ The timer includes 5, 15, 25, and 45 minute presets plus a custom range of 1–1
 
 ## The connected atlas and minimap
 
-A compact, clickable minimap stays over the 3D scene. The full continent atlas shows all ten authored regions, their stable locations and boundaries, the selected district, chapter progress, focused minutes, and details built.
+A compact, clickable minimap stays over the 3D scene. The full continent atlas shows all ten authored regions, their stable locations and boundaries, the selected district, chapter progress, focused minutes, and details built. The atlas uses authored territory silhouettes rather than generic circles: each region has its own color and ecology motif, dark shared border lines, a gold selected border, route marks, and readable biome labels in both compact and full views.
 
 - Press `M` anywhere outside a text field to open or close the full atlas.
 - Select a region in the minimap or full atlas to travel there. District changes are disabled while the timer is running.
 - The gold progress treatment shows how much of each district's twelve-chapter build has been saved.
+- Matching borders exist inside the 3D world as colored ground lines, paired territory posts, selected-border highlights, and physical arrival signboards. Nearby signs reveal the district name and signature, while the location pill reports the territory Pip is currently crossing.
 - The Atlas Lab changes the selected district, camera composition, ecology density, time, weather, and deterministic variation seed without erasing progress.
 
 The Atlas Lab provides:
@@ -47,7 +51,15 @@ The Atlas Lab provides:
 - Time: day, golden hour, twilight, or night
 - Atmosphere: clear, fireflies, rain, or snow
 
-Across ten districts, those controls produce 960 selectable district/ambience combinations. A seed varies the continuous terrain and small placements; it does not create an infinite map or a separate save slot. Progress is keyed to the district, not to the seed.
+Across ten districts, those controls produce 960 selectable district/ambience combinations. A seed varies the continuous terrain and small placements; it does not create an infinite map or a separate save slot. Progress is keyed to the district, not to the seed. The selected time chooses the sky cycle's starting phase; the automatic cycle then continues smoothly unless it is paused.
+
+## Living light and large-scale geography
+
+The renderer runs a continuous eight-minute day/night loop without rebuilding the terrain, ecology, buildings, or saved construction state. It interpolates the sky and fog, hemisphere and directional light, exposure, moving sun and moon, star visibility, glowing windows, water color, and cloud opacity through night, dawn, daylight, golden hour, and twilight. The on-scene sky control shows the current phase and can pause or resume the cycle at any moment.
+
+If the operating system requests reduced motion, the automatic sky movement starts paused and the control reports a static sky. CSS animation and transition durations are also collapsed, while the scene, timer, controls, construction state, and selected starting light remain usable.
+
+The continent's silhouette is reinforced by several authored mountain systems rather than terrain noise alone. Cloudstep Peaks has a multi-summit alpine chain; Cinderheart has volcanic massing around its caldera; Prismfall and Starfall gain crystal and moonlit ridges. These large forms sit on top of each district's smaller terrain rules, cliffs, terraces, waterways, vegetation, and landmark geometry.
 
 ## The ten authored districts
 
@@ -87,7 +99,9 @@ The district homes, observatories, library, lighthouse, forge, archive, stilt ho
 | Input | Action |
 | --- | --- |
 | `W A S D` or arrow keys | Move Pip |
-| On-screen direction pad | Move Pip on touch or with a pointer |
+| Hold `Shift` while moving | Run at the faster manual movement speed |
+| On-screen **Walk / Run on** toggle | Keep running enabled for touch, mouse, or keyboard movement without holding `Shift` |
+| On-screen direction pad | Move Pip on touch or with a pointer; buttons are 44 × 44 CSS pixels |
 | `M` | Open or close the full continent atlas outside text fields |
 | Select a minimap or atlas region | Travel to that district while the timer is not running |
 | Drag in third person | Orbit around Pip |
@@ -97,10 +111,11 @@ The district homes, observatories, library, lighthouse, forge, archive, stilt ho
 | Move the mouse while captured | Look left/right and up/down without reaching the screen edge |
 | `Escape` | Release captured mouse; press again to leave first person |
 | Drag in first person on touch or without pointer-lock support | Look left/right and up/down |
+| **Daylight / Dawn / Golden hour / Twilight / Night · auto** | Pause the automatic sky at its current phase; press again to resume |
 | Click or tap a highlighted oddity in third person | Discover one of six secrets |
 | Full-screen button | Request browser full-screen for the world panel |
 
-First person places the camera at Pip's eye height and displays a crosshair. Desktop browsers use pointer lock after a click; touch and browsers without pointer-lock support keep drag-to-look as a fallback.
+First person places the camera at Pip's eye height and displays a crosshair. Desktop browsers use pointer lock after a click; touch and browsers without pointer-lock support keep drag-to-look as a fallback. On phones and tablets, use the direction pad, run toggle, drag-to-look, camera button, atlas button, and full-screen control. On desktop, the same on-screen controls remain available alongside keyboard movement, hold-`Shift` running, mouse orbit, wheel zoom, and pointer-lock look. Running affects manual exploration only; Pip's automatic walk toward the next build target keeps its normal pace.
 
 ## Progress and saving
 
@@ -242,6 +257,18 @@ npm run db:migrate:remote   # apply migrations to the configured remote D1
 npm run deploy              # build and deploy to Cloudflare Workers
 ```
 
+## Next creative systems (planned ideas, not implemented)
+
+The following are roadmap directions, not features in the current live release:
+
+- **Seasons and accumulating weather:** snow depth, puddles, leaf fall, shoreline changes, and district ecology that remembers recent weather instead of only changing the current atmosphere.
+- **NPC routines and more interiors:** named residents with home/work/leisure schedules, conversations, and additional genuinely walkable rooms beyond the shared Guildhall.
+- **Wildlife and a field guide:** biome-specific insects, birds, fish, and small animals whose sightings fill a collectible illustrated journal.
+- **Transit between districts:** a pocket railway, manta ferry, lifts, and other routes that become usable travel systems rather than exterior animation alone.
+- **Decorating plots:** bounded, safe-to-save garden or town plots for placing earned props without turning the whole continent into an unrestricted voxel editor.
+- **Photo mode and build replay:** framing tools, time-of-day controls for snapshots, and a replay of one chapter or the continent's construction history.
+- **Optional co-focus ghosts:** privacy-conscious, opt-in silhouettes showing friends focusing or exploring without adding collision, chat pressure, or competitive multiplayer.
+
 ## Honest current limitations
 
 - The continent is finite by design. It is not an infinite Minecraft-style voxel world, and users cannot dig, place arbitrary blocks, or permanently rearrange terrain.
@@ -249,12 +276,14 @@ npm run deploy              # build and deploy to Cloudflare Workers
 - Interior collision uses hand-authored axis-aligned boxes and stair-zone floor tracking, not a general physics engine. There is no jumping, crouching, door interaction, object pickup, or furniture interaction.
 - Desktop first person uses browser pointer lock after the user clicks the world. Pointer lock can be unavailable or restricted by a browser or embedding context; touch and unsupported browsers fall back to drag-to-look. Secrets are clicked in third person, not with the first-person crosshair.
 - The minimap and full atlas show authored district locations and saved progress, not Pip's live position or a turn-by-turn navigation route.
+- Territory lines, posts, and arrival signs are navigation cues, not invisible walls; Pip can cross between every adjoining district on foot.
 - All ten districts share one renderer and continuous terrain system. Their height rules, materials, palettes, landmark kits, atmosphere, and ecology regions differ, but they are not ten unrelated AAA game levels.
 - The visual style is procedural, low-poly storybook 3D. It is intentionally detailed at miniature scale, not photorealistic.
+- The automatic day/night cycle changes scene lighting and ambience, but it does not yet simulate seasons, persistent snow or puddles, tides, crop growth, or accumulated weather history.
 - Seeds vary deterministic terrain and placements across the whole continent, but custom seeds are not separate save slots and are not currently persisted as independent worlds.
 - The twelve-chapter cap applies independently to each district's visual construction progress. Account totals continue beyond twelve sessions in a district.
 - Signed-in progress depends on D1 and correctly configured Google OAuth. Guest progress is local to one browser and is not a substitute for account sync.
 - WebGL and a reasonably modern GPU/browser are required. Dense ecology, shadows, weather particles, and antialiasing are capped on smaller screens, but low-end devices may still need the **Quiet** density setting.
-- There are no NPC schedules, dialogue systems, multiplayer, combat, economy simulation, or freeform town editor yet.
+- There are no NPC schedules, dialogue systems, wildlife field guide, usable transit network, decorating plots, photo/replay mode, multiplayer, combat, economy simulation, or freeform town editor yet.
 
 These boundaries are intentional for the current version: they keep every visible construction component deterministic, smooth, inspectable, and deployable as a normal website while leaving clear room for additional interiors and deeper world simulation later.

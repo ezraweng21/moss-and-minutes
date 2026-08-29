@@ -739,11 +739,13 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   }).reduce((total, minutes) => total + minutes, 0);
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    <main className="min-h-screen overflow-x-hidden bg-background text-foreground [&_a]:touch-manipulation [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2 [&_a]:focus-visible:outline-primary [&_button]:touch-manipulation [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-primary">
+      <a href="#timer" className="sr-only fixed left-4 top-4 z-[100] rounded-xl bg-card px-4 py-3 text-sm font-semibold shadow-xl focus-visible:not-sr-only">Skip to Timer</a>
+      <h1 className="sr-only">Moss &amp; Minutes Focus Timer &amp; Evolving World</h1>
       <header className="mx-auto flex w-full max-w-[1600px] items-center justify-between px-5 py-4 sm:px-8">
         <a href="#timer" className="flex items-center gap-2 font-semibold tracking-[-0.035em]">
           <span className="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground shadow-sm">
-            <Sprout className="size-4" />
+            <Sprout className="size-4" aria-hidden="true" />
           </span>
           Moss &amp; Minutes
         </a>
@@ -751,7 +753,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
           {initialUser ? (
             <a
               href="#journey"
-              className="flex min-w-0 items-center gap-2 rounded-full border border-border bg-card py-1.5 pl-1.5 pr-3 shadow-sm transition hover:bg-muted"
+              className="flex min-h-11 min-w-0 items-center gap-2 rounded-full border border-border bg-card py-1.5 pl-1.5 pr-3 shadow-sm transition-colors hover:bg-muted"
             >
               <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-[11px] font-bold uppercase text-primary-foreground">
                 {initialUser.email.slice(0, 1)}
@@ -767,9 +769,9 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
             <a
               href={signInPath}
               target="_top"
-              className="flex h-9 items-center gap-2 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground"
+              className="flex min-h-11 items-center gap-2 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
             >
-              <span className="grid size-5 place-items-center rounded-full bg-white font-bold text-[#4285f4]">G</span> Sign in with Google
+              <span className="grid size-5 place-items-center rounded-full bg-white font-bold text-[#4285f4]" aria-hidden="true">G</span> Sign in with Google
             </a>
           ) : (
             <span className="flex h-9 items-center gap-2 rounded-full border border-border bg-card px-3 text-[10px] font-semibold text-muted-foreground" title="Add the Google OAuth client ID and secret to activate sign-in">
@@ -777,26 +779,29 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
             </span>
           )}
           <button
+            type="button"
             onClick={() => setSoundOn((value) => !value)}
-            className="grid size-9 place-items-center rounded-full border border-border bg-card text-muted-foreground transition hover:text-foreground"
+            className="grid size-11 place-items-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             aria-label={soundOn ? 'Turn completion sounds off' : 'Turn completion sounds on'}
+            title={soundOn ? 'Mute completion sounds' : 'Turn on completion sounds'}
           >
-            {soundOn ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+            {soundOn ? <Volume2 className="size-4" aria-hidden="true" /> : <VolumeX className="size-4" aria-hidden="true" />}
           </button>
           {initialUser && (
             <a
               href={signOutPath}
               target="_top"
-              className="hidden size-9 place-items-center rounded-full border border-border bg-card text-muted-foreground transition hover:text-foreground sm:grid"
+              className="hidden size-11 place-items-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:grid"
               aria-label="Sign out"
+              title="Sign out"
             >
-              <LogOut className="size-4" />
+              <LogOut className="size-4" aria-hidden="true" />
             </a>
           )}
         </div>
       </header>
 
-      <section id="timer" className="mx-auto grid w-full max-w-[1600px] gap-4 px-3 pb-4 sm:px-5 lg:grid-cols-[326px_minmax(0,1fr)]">
+      <section id="timer" className="mx-auto grid w-full max-w-[1600px] scroll-mt-4 gap-4 px-3 pb-4 sm:px-5 lg:grid-cols-[326px_minmax(0,1fr)]">
         <aside className="order-2 flex flex-col rounded-[30px] border border-border bg-card p-5 shadow-[0_24px_70px_rgba(45,55,36,0.08)] lg:order-1 lg:min-h-[calc(100vh-96px)] lg:p-6">
           <div className="flex items-center justify-between">
             <p className="text-[11px] font-bold uppercase tracking-[0.19em] text-muted-foreground">Build session</p>
@@ -840,7 +845,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
                     aria-pressed={selected}
                     onClick={() => selectBiome(biome.id)}
                     title={running ? 'Pause or reset before changing biome' : `${biome.name} · ${biome.signature}`}
-                    className={`relative grid min-h-12 place-items-center rounded-xl border text-lg transition ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-background hover:-translate-y-0.5 hover:border-primary/55 hover:bg-muted'} disabled:cursor-not-allowed disabled:opacity-60`}
+                    className={`relative grid min-h-12 place-items-center rounded-xl border text-lg transition-[transform,background-color,border-color,box-shadow] ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-background hover:-translate-y-0.5 hover:border-primary/55 hover:bg-muted'} disabled:cursor-not-allowed disabled:opacity-60`}
                   >
                     <span aria-hidden="true">{biome.icon}</span>
                     {progressForBiome.sessions > 0 && <span className={`absolute right-1 top-1 size-1.5 rounded-full ${selected ? 'bg-[#f5d774]' : 'bg-primary'}`} />}
@@ -852,9 +857,10 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               <p className="text-xs font-bold">{activeBiome.name}</p>
               <p className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.1em]" style={{ color: activeBiome.accent }}>{activeBiome.base}</p>
               <p className="mt-1 text-[9px] leading-4 text-muted-foreground">{activeBiome.signature}</p>
-              <div className="mt-2 h-1 overflow-hidden rounded-full bg-background">
+              <div className="mt-2 h-1 overflow-hidden rounded-full bg-background" aria-hidden="true">
                 <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${worldBuildProgress * 100}%` }} />
               </div>
+              <progress className="sr-only" aria-label={`${activeBiome.name} construction progress`} value={Math.round(worldBuildProgress * 100)} max={100}>{Math.round(worldBuildProgress * 100)}%</progress>
             </div>
           </fieldset>
 
@@ -862,12 +868,13 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
             <p className="text-[clamp(4.4rem,7vw,6.7rem)] font-semibold leading-none tracking-[-0.08em] tabular-nums">
               {formatTime(remaining)}
             </p>
-            <div className="mt-5 h-2 overflow-hidden rounded-full bg-muted" aria-label={`${Math.round(progress * 100)} percent complete`}>
+            <div className="mt-5 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
               <div
                 className="h-full rounded-full bg-primary transition-[width] duration-500"
                 style={{ width: `${progress * 100}%` }}
               />
             </div>
+            <progress className="sr-only" aria-label="Current focus session" value={Math.round(progress * 100)} max={100}>{Math.round(progress * 100)}%</progress>
             <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
               <span>{builtCount} of {jobs.length} chapter actions</span>
               <span>{Math.round(progress * 100)}%</span>
@@ -878,8 +885,9 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
             {[5, 15, 25, 45].map((minutes) => (
               <button
                 key={minutes}
+                type="button"
                 onClick={() => chooseDuration(minutes)}
-                className={`rounded-xl border px-2 py-2.5 text-sm font-semibold transition ${!tourMode && duration === minutes * 60 ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted'}`}
+                className={`min-h-11 rounded-xl border px-2 py-2.5 text-sm font-semibold transition-colors ${!tourMode && duration === minutes * 60 ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted'}`}
               >
                 {minutes}m
               </button>
@@ -889,9 +897,9 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
           <div className="mt-2 flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2">
             <span className="text-xs font-medium text-muted-foreground">Custom minutes</span>
             <div className="flex items-center gap-2">
-              <button onClick={() => changeCustomMinutes(-1)} className="grid size-7 place-items-center rounded-lg hover:bg-muted" aria-label="Remove one minute"><Minus className="size-3.5" /></button>
+              <button type="button" onClick={() => changeCustomMinutes(-1)} className="grid size-11 place-items-center rounded-xl transition-colors hover:bg-muted" aria-label="Remove 1 minute" title="Remove 1 minute"><Minus className="size-3.5" aria-hidden="true" /></button>
               <span className="w-8 text-center text-sm font-semibold tabular-nums">{Math.round(duration / 60)}</span>
-              <button onClick={() => changeCustomMinutes(1)} className="grid size-7 place-items-center rounded-lg hover:bg-muted" aria-label="Add one minute"><Plus className="size-3.5" /></button>
+              <button type="button" onClick={() => changeCustomMinutes(1)} className="grid size-11 place-items-center rounded-xl transition-colors hover:bg-muted" aria-label="Add 1 minute" title="Add 1 minute"><Plus className="size-3.5" aria-hidden="true" /></button>
             </div>
           </div>
 
@@ -904,34 +912,40 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               {running ? <Pause data-icon="inline-start" className="fill-current" /> : <Play data-icon="inline-start" className="fill-current" />}
               {running ? 'Pause Pip' : completed ? 'Build again' : builtCount > 0 ? 'Keep building' : 'Start building'}
             </Button>
-            <Button onClick={reset} variant="outline" size="icon-lg" className="size-12 rounded-2xl" aria-label="Reset timer">
-              <RotateCcw />
+            <Button onClick={reset} variant="outline" size="icon-lg" className="size-12 rounded-2xl" aria-label="Reset timer" title="Reset Timer">
+              <RotateCcw aria-hidden="true" />
             </Button>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <button
+              type="button"
               onClick={startTour}
-              className="flex min-h-10 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-primary/45 px-2 text-[10px] font-semibold text-primary transition hover:border-primary hover:bg-muted"
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-primary/45 px-2 text-[10px] font-semibold text-primary transition-colors hover:border-primary hover:bg-muted"
+              title="Run a 1-minute unsaved build preview"
             >
-              <Timer className="size-3.5" /> One-minute build
+              <Timer className="size-3.5" aria-hidden="true" /> 1-Minute Build
             </button>
             <button
+              type="button"
               onClick={previewFinishedBiome}
-              className="flex min-h-10 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#b68b35]/55 px-2 text-[10px] font-semibold text-[#80601f] transition hover:border-[#b68b35] hover:bg-[#fff7dc]"
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#b68b35]/55 px-2 text-[10px] font-semibold text-[#80601f] transition-colors hover:border-[#b68b35] hover:bg-[#fff7dc]"
+              title="Reveal the finished district without saving progress"
             >
-              <Sparkles className="size-3.5" /> Finished preview
+              <Sparkles className="size-3.5" aria-hidden="true" /> Finished Preview
             </button>
           </div>
 
           <button
+            type="button"
             onClick={openWorldLab}
-            className="mt-3 rounded-2xl border border-[#9eaf94] bg-[#edf3e8] p-3 text-left transition hover:border-primary hover:bg-[#e7efe1]"
+            className="mt-3 min-h-11 rounded-2xl border border-[#9eaf94] bg-[#edf3e8] p-3 text-left transition-colors hover:border-primary hover:bg-[#e7efe1]"
+            title="Customize the selected district and atmosphere"
           >
             <span className="flex items-center justify-between gap-3">
               <span className="flex items-center gap-2 text-xs font-bold text-[#40563d]"><Settings2 className="size-4" /> Open Atlas Lab</span>
               <span className="rounded-full bg-white/75 px-2 py-1 text-[9px] font-bold uppercase tracking-[0.1em] text-[#63735e]">~150m continent</span>
             </span>
-            <span className="mt-1.5 block text-[10px] leading-4 text-[#687763]">{activeBiome.name} · {worldConfig.camera} view · {worldConfig.time}</span>
+            <span className="mt-1.5 block text-[10px] leading-4 text-[#687763]">{activeBiome.name} · {worldConfig.camera} view · starts {worldConfig.time}</span>
             <span className="mt-1 block text-[9px] font-semibold text-primary">Ten persistent districts · one connected world</span>
           </button>
 
@@ -983,70 +997,100 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
 
           <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(34,52,36,0.16),transparent_20%,transparent_72%,rgba(29,41,28,0.24))]" />
 
-          <div className="absolute left-4 right-4 top-4 flex items-center justify-between gap-3 sm:left-5 sm:right-5 sm:top-5">
-            <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/35 bg-[#f6f2e6]/84 px-3 py-2 shadow-sm backdrop-blur-md sm:px-4">
-              <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#efd079] text-base shadow-sm">{completed ? (tourMode ? '🔭' : '🏡') : currentJob.icon}</span>
+          <div className="absolute inset-x-3 top-3 z-30 flex items-start justify-between gap-2 sm:inset-x-5 sm:top-5">
+            <div className="flex min-w-0 max-w-[calc(100%_-_7rem)] flex-1 items-center gap-2.5 rounded-2xl border border-white/40 bg-[#f6f2e6]/88 px-3 py-2.5 shadow-md backdrop-blur-md sm:max-w-[min(52%,430px)] sm:gap-3 sm:px-4">
+              <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#efd079] text-base shadow-sm" aria-hidden="true">{completed ? (tourMode ? '🔭' : '🏡') : currentJob.icon}</span>
               <div className="min-w-0">
                 <p className="truncate text-[10px] font-bold uppercase tracking-[0.15em] text-[#687263]">{completed ? (tourMode ? 'Preview mode' : biomeComplete ? 'District upkeep saved' : 'Chapter added') : running ? (biomeComplete ? `Focusing in finished ${activeBiome.name}` : `Building in ${activeBiome.name}`) : activeBiome.base}</p>
                 <p className="truncate text-xs font-semibold text-[#344332] sm:text-sm">{completed ? (tourMode ? `${activeBiome.name} is fully revealed` : biomeComplete ? 'The finished district remembers this focus time' : `${activeBiome.name} remembers this chapter`) : currentJob.label}</p>
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div role="toolbar" aria-label="World view controls" className="flex shrink-0 items-center gap-1 rounded-2xl border border-white/35 bg-[#f6f2e6]/78 p-1 shadow-md backdrop-blur-md">
               <button
+                type="button"
                 onClick={() => setAtlasOpen(true)}
-                className="grid size-10 place-items-center rounded-full border border-white/35 bg-[#f6f2e6]/84 text-[#465544] shadow-sm backdrop-blur-md transition hover:bg-[#fffdf6]"
+                className="flex size-11 items-center justify-center gap-2 rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white 2xl:w-auto 2xl:px-3"
                 aria-label="Open the full continent atlas"
-                title="Full continent atlas · M"
+                title="Open Continent Atlas (M)"
               >
-                <MapIcon className="size-4" />
+                <MapIcon className="size-4" aria-hidden="true" />
+                <span className="hidden text-xs font-semibold 2xl:inline">Atlas</span>
               </button>
               <button
+                type="button"
                 onClick={openWorldLab}
-                className="grid size-10 place-items-center rounded-full border border-white/35 bg-[#f6f2e6]/84 text-[#465544] shadow-sm backdrop-blur-md transition hover:bg-[#fffdf6]"
-                aria-label="Open the biome atlas lab"
-                title="Biome atlas lab"
+                className="hidden size-11 items-center justify-center gap-2 rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white sm:flex 2xl:w-auto 2xl:px-3"
+                aria-label="Customize the selected district and atmosphere"
+                title="Customize District & Atmosphere"
               >
-                <Settings2 className="size-4" />
+                <Settings2 className="size-4" aria-hidden="true" />
+                <span className="hidden text-xs font-semibold 2xl:inline">Customize</span>
               </button>
               <button
+                type="button"
                 onClick={generateNewWorld}
-                className="hidden size-10 items-center justify-center gap-2 rounded-full border border-white/35 bg-[#f6f2e6]/84 text-xs font-semibold text-[#465544] shadow-sm backdrop-blur-md transition hover:bg-[#fffdf6] sm:flex md:w-auto md:px-4"
-                title="Reshuffle this biome's small deterministic details"
-                aria-label={`Choose a new variation seed. Current seed ${worldSeed}`}
+                className="hidden size-11 items-center justify-center gap-2 rounded-xl text-xs font-semibold text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white lg:flex 2xl:w-auto 2xl:px-3"
+                title="Generate a New Detail Variation"
+                aria-label={`Generate a new detail variation. Current seed ${worldSeed}`}
               >
-                <Shuffle className="size-4" /> <span className="hidden md:inline">{worldSeed}</span>
+                <Shuffle className="size-4" aria-hidden="true" /> <span className="hidden font-mono 2xl:inline" translate="no">{worldSeed}</span>
               </button>
               <button
+                type="button"
                 onClick={() => setDetailsOpen(true)}
-                className="hidden h-10 items-center gap-2 rounded-full border border-white/35 bg-[#f6f2e6]/84 px-4 text-xs font-semibold text-[#465544] shadow-sm backdrop-blur-md transition hover:bg-[#fffdf6] sm:flex"
+                className="hidden min-h-11 items-center gap-2 rounded-xl px-3 text-xs font-semibold text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white xl:flex"
+                title="Open the District Build Story"
               >
-                <MapIcon className="size-4" /> Open build story
+                <MapIcon className="size-4" aria-hidden="true" /> Build Story
               </button>
               <button
+                type="button"
                 onClick={() => sceneRef.current?.requestFullscreen()}
-                className="grid size-10 place-items-center rounded-full border border-white/35 bg-[#f6f2e6]/84 text-[#465544] shadow-sm backdrop-blur-md transition hover:bg-[#fffdf6]"
-                aria-label="Open the continent full screen"
+                className="grid size-11 place-items-center rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white"
+                aria-label="Enter full-screen world view"
+                title="Enter Full-Screen World View"
               >
-                <Expand className="size-4" />
+                <Expand className="size-4" aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          <div className="absolute left-3 top-[82px] z-20 w-[min(62vw,270px)] sm:left-5 sm:top-[84px] sm:w-[280px]">
+          <div className="absolute left-3 top-[76px] z-20 w-[min(58vw,246px)] sm:left-5 sm:top-[88px] sm:w-[260px] lg:w-[280px]">
             <AtlasMap
               compact
               onSelect={selectBiome}
               progress={biomeRecords}
               selected={worldConfig.biome}
             />
-            <button
-              type="button"
-              onClick={() => setAtlasOpen(true)}
-              className="mt-1.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-[#183c4b]/88 px-3 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-sm backdrop-blur-md transition hover:bg-[#234d59]"
-              aria-label="Open the full continent atlas. Keyboard shortcut M."
+            <div
+              className="pointer-events-none mt-2 rounded-2xl border border-white/25 bg-[#183c4b]/88 p-2.5 text-white shadow-md backdrop-blur-md"
+              role="note"
+              aria-label={`${activeBiome.name}. Its accent color marks the district border. The day and night cycle is automatic. Controls: WASD to walk, Shift to run, F to change view, and M to open the atlas.`}
             >
-              <MapIcon className="size-3" /> Full continent atlas <kbd className="ml-auto rounded border border-white/25 bg-white/10 px-1.5 py-0.5 font-mono text-[8px]">M</kbd>
-            </button>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="grid size-8 shrink-0 place-items-center rounded-xl border-[3px] bg-white/10 text-base" style={{ borderColor: activeBiome.accent }} aria-hidden="true">{activeBiome.icon}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[10px] font-bold">{activeBiome.name}</p>
+                  <p className="mt-0.5 flex items-center gap-1 text-[8px] font-medium leading-3 text-white/70">
+                    <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: activeBiome.accent }} aria-hidden="true" /> Color marks district border
+                  </p>
+                  <p className="text-[8px] font-medium leading-3 text-white/70">{running ? 'Pause timer to switch districts' : 'Automatic day/night cycle'}</p>
+                </div>
+              </div>
+              <dl className="mt-2 hidden grid-cols-4 gap-1 border-t border-white/15 pt-2 lg:grid" aria-label="Exploration keyboard controls">
+                {[
+                  { key: 'WASD', label: 'Walk' },
+                  { key: 'Shift', label: 'Run' },
+                  { key: 'F', label: 'View' },
+                  { key: 'M', label: 'Atlas' },
+                ].map((control) => (
+                  <div key={control.key} className="min-w-0 text-center">
+                    <dt><kbd className="inline-flex min-h-5 items-center rounded-md border border-white/20 bg-white/10 px-1.5 font-mono text-[7px] font-bold text-[#f6d66c]">{control.key}</kbd></dt>
+                    <dd className="mt-0.5 truncate text-[7px] font-semibold uppercase tracking-[0.08em] text-white/60">{control.label}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
           </div>
 
           {secretToast && (
@@ -1056,7 +1100,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
                 <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#758070]">Secret found</p>
                 <p className="mt-0.5 text-xs font-semibold text-[#344332] sm:text-sm">{secretToast.message}</p>
               </div>
-              <button onClick={() => setSecretToast(null)} className="ml-auto text-lg leading-none text-[#758070]" aria-label="Close secret message">×</button>
+              <button type="button" onClick={() => setSecretToast(null)} className="ml-auto grid size-11 shrink-0 place-items-center rounded-xl text-lg leading-none text-[#758070] transition-colors hover:bg-[#eef0e7] hover:text-[#344332]" aria-label="Dismiss secret message" title="Dismiss Secret Message">×</button>
             </div>
           )}
 
@@ -1064,7 +1108,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
             <div className="completion-card" aria-live="polite">
               <span className="completion-sunburst" aria-hidden="true" />
               <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6d7969]">{tourMode ? 'Preview complete' : 'Session complete'}</p>
-              <h1 className="mt-2 text-3xl font-semibold tracking-[-0.055em] text-[#30412f] sm:text-5xl">{tourMode ? `${activeBiome.name} revealed.` : biomeComplete ? `${activeBiome.name} is complete.` : `${activeBiome.name} grew.`}</h1>
+              <h2 className="mt-2 text-balance text-3xl font-semibold tracking-[-0.055em] text-[#30412f] sm:text-5xl">{tourMode ? `${activeBiome.name} revealed.` : biomeComplete ? `${activeBiome.name} is complete.` : `${activeBiome.name} grew.`}</h2>
               <p className="mx-auto mt-3 max-w-[42ch] text-sm leading-6 text-[#5b6958]">
                 {tourMode
                   ? 'That was the quick tour. Choose a real focus session when you are ready to earn XP and add it to your year.'
@@ -1076,22 +1120,22 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
                 </div>
               )}
               <div className="mt-5 flex flex-wrap justify-center gap-2">
-                <Button onClick={() => setCompletionDismissed(true)} variant="outline" className="h-10 rounded-xl px-5">
+                <Button onClick={() => setCompletionDismissed(true)} variant="outline" className="min-h-11 rounded-xl px-5">
                   <MapIcon data-icon="inline-start" /> {worldBuildProgress >= 0.999 ? 'Explore the finished district' : 'Explore today’s additions'}
                 </Button>
-                <Button onClick={() => { reset(); begin(duration); }} className="h-10 rounded-xl px-5">
+                <Button onClick={() => { reset(); begin(duration); }} className="min-h-11 rounded-xl px-5">
                   <Sprout data-icon="inline-start" /> {biomeComplete ? 'Focus here again' : 'Grow next chapter'}
                 </Button>
               </div>
             </div>
           )}
 
-          <div className="absolute bottom-4 left-4 right-4 rounded-2xl border border-white/25 bg-[#263426]/72 px-3 py-3 text-white shadow-lg backdrop-blur-md sm:bottom-5 sm:left-5 sm:right-5 sm:px-4">
+          <div className={`absolute bottom-3 left-1/2 z-20 w-[calc(100%_-_1.5rem)] max-w-[760px] -translate-x-1/2 rounded-2xl border border-white/25 bg-[#263426]/76 px-3 py-3 text-white shadow-lg backdrop-blur-md transition-opacity duration-200 sm:bottom-5 sm:w-[calc(100%_-_2.5rem)] sm:px-4 ${completed && !completionDismissed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>
             <div className="flex items-center gap-1" aria-hidden="true">
               {jobs.map((job, index) => (
                 <span
                   key={job.label}
-                  className={`h-1.5 min-w-0 flex-1 rounded-full transition-all duration-500 ${index < builtCount ? 'bg-[#f0cb6c]' : index === builtCount ? 'bg-white animate-pulse' : 'bg-white/20'}`}
+                  className={`h-1.5 min-w-0 flex-1 rounded-full transition-colors duration-500 ${index < builtCount ? 'bg-[#f0cb6c]' : index === builtCount ? 'bg-white animate-pulse' : 'bg-white/20'}`}
                 />
               ))}
             </div>
@@ -1108,7 +1152,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary">Your persistent world atlas</p>
-            <h2 className="mt-2 text-3xl font-semibold tracking-[-0.055em] sm:text-5xl">A year spent building one connected continent.</h2>
+            <h2 className="mt-2 text-balance text-3xl font-semibold tracking-[-0.055em] sm:text-5xl">A Year Spent Building One Connected Continent</h2>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground sm:text-base">
               Every real session is saved to your email account, grows one of ten persistent districts, earns XP, and unlocks another layer of Pip’s world.
             </p>
@@ -1123,8 +1167,8 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               <LockKeyhole className="ml-2 size-4 text-primary" />
             </div>
           ) : authConfigured ? (
-            <a href={signInPath} target="_top" className="flex h-11 items-center gap-2 rounded-2xl bg-primary px-5 text-sm font-semibold text-primary-foreground">
-              <LogIn className="size-4" /> Sign in to start your year
+            <a href={signInPath} target="_top" className="flex min-h-11 items-center gap-2 rounded-2xl bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90">
+              <LogIn className="size-4" aria-hidden="true" /> Sign In to Start Your Year
             </a>
           ) : (
             <span className="flex h-11 items-center gap-2 rounded-2xl border border-border bg-card px-5 text-sm font-semibold text-muted-foreground">
@@ -1307,7 +1351,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               <h3 className="mt-1 text-2xl font-semibold tracking-[-0.045em] sm:text-3xl">Ten authored districts. One continent that remembers you.</h3>
               <p className="mt-2 max-w-3xl text-xs leading-5 text-[#cbd7c8]">Choose which district grows during each timer session. All ten occupy permanent regions on one connected, roughly 150-metre continent, while each keeps independent chapter progress, terrain, materials, ecology, atmosphere, and a staged civic landmark. The shared Atlas Hearth Guildhall at the continent’s centre is the finished enterable two-storey interior.</p>
             </div>
-            <Button onClick={() => setAtlasOpen(true)} className="shrink-0 rounded-xl bg-[#f2d16f] text-[#31402f] hover:bg-[#ffe28b]"><MapIcon data-icon="inline-start" /> Open continent map</Button>
+            <Button onClick={() => setAtlasOpen(true)} className="min-h-11 shrink-0 rounded-xl bg-[#f2d16f] text-[#31402f] hover:bg-[#ffe28b]"><MapIcon data-icon="inline-start" aria-hidden="true" /> Open Continent Map</Button>
           </div>
           <div className="mt-6 grid grid-cols-2 gap-2 lg:grid-cols-4">
             {[
@@ -1351,7 +1395,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               <h3 className="mt-1 text-xl font-semibold tracking-[-0.035em]">Twenty-four story actions per session; hundreds of reveals across twelve chapters.</h3>
               <p className="mt-2 max-w-3xl text-xs leading-5 text-muted-foreground">A seed varies one continuous, authored continent. Every tree, flower, rock, stepping stone, bridge plank, wall frame, stair tread, shingle row, window mullion, lantern, and landmark component has its own reveal threshold. Pip has a full animated 3D body, walks toward the next work site, and can be explored with WASD or the on-screen controls.</p>
             </div>
-            <Button onClick={() => setDetailsOpen(true)} variant="outline" className="rounded-xl"><MapIcon data-icon="inline-start" /> Open worldbook</Button>
+            <Button onClick={() => setDetailsOpen(true)} variant="outline" className="min-h-11 rounded-xl"><MapIcon data-icon="inline-start" aria-hidden="true" /> Open Worldbook</Button>
           </div>
           <div className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
             {jobs.map((job, index) => (
@@ -1366,10 +1410,10 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
       </section>
 
       <Dialog open={atlasOpen} onOpenChange={setAtlasOpen}>
-        <DialogContent className="max-h-[94vh] max-w-[1200px] overflow-y-auto rounded-[28px] p-4 sm:max-w-[1200px] sm:p-6">
+        <DialogContent className="max-h-[94vh] max-w-[1200px] overscroll-contain overflow-y-auto rounded-[28px] p-4 sm:max-w-[1200px] sm:p-6">
           <DialogHeader>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">Connected continent · 120 chapters</p>
-            <DialogTitle className="text-2xl font-semibold tracking-[-0.045em] sm:text-4xl">Choose the district Pip builds next.</DialogTitle>
+            <DialogTitle className="text-balance text-2xl font-semibold tracking-[-0.045em] sm:text-4xl">Choose the District Pip Builds Next</DialogTitle>
             <DialogDescription className="max-w-3xl leading-6">
               All ten districts share one roughly 150-metre landmass, but each keeps its own twelve construction chapters. Select a region to travel there; the gold ring shows saved progress. Press M anywhere outside a text field to open or close this atlas.
             </DialogDescription>
@@ -1391,26 +1435,26 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setAtlasOpen(false)} className="rounded-xl">Close atlas</Button>
+            <Button type="button" variant="outline" onClick={() => setAtlasOpen(false)} className="min-h-11 rounded-xl">Close Atlas</Button>
             <Button
               type="button"
               onClick={() => {
                 setAtlasOpen(false);
                 openWorldLab();
               }}
-              className="rounded-xl"
+              className="min-h-11 rounded-xl"
             >
-              <Settings2 data-icon="inline-start" /> Customize this district
+              <Settings2 data-icon="inline-start" aria-hidden="true" /> Customize District
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={worldLabOpen} onOpenChange={setWorldLabOpen}>
-        <DialogContent className="max-h-[92vh] max-w-[1100px] overflow-y-auto rounded-[28px] p-5 sm:max-w-[1100px] sm:p-7">
+        <DialogContent className="max-h-[92vh] max-w-[1100px] overscroll-contain overflow-y-auto rounded-[28px] p-5 sm:max-w-[1100px] sm:p-7">
           <DialogHeader>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">Connected continent atlas</p>
-            <DialogTitle className="text-2xl font-semibold tracking-[-0.045em] sm:text-4xl">Choose and style this session’s district.</DialogTitle>
+            <DialogTitle className="text-balance text-2xl font-semibold tracking-[-0.045em] sm:text-4xl">Choose &amp; Style This Session’s District</DialogTitle>
             <DialogDescription className="max-w-3xl leading-6">
               Each district has a permanent place on one hand-directed continent, deterministic local variation, and its own saved construction chapters. Changing ambience resets only the current timer—never completed chapters, XP, streak, or the yearbook.
             </DialogDescription>
@@ -1441,9 +1485,12 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               <span className="text-[10px] font-bold uppercase tracking-[0.13em] text-[#62725e]">World seed</span>
               <Input
                 id="world-seed"
+                name="world-seed"
                 value={draftSeed}
                 onChange={(event) => setDraftSeed(event.target.value)}
                 maxLength={24}
+                autoComplete="off"
+                spellCheck={false}
                 className="mt-2 h-11 rounded-xl border-[#a9baa0] bg-white font-mono text-sm uppercase"
                 aria-describedby="seed-help"
               />
@@ -1484,18 +1531,18 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
             ))}
           </div>
 
-          <DialogFooter className="sticky -bottom-5 mt-1 -mx-5 -mb-5 px-5 sm:-bottom-7 sm:-mx-7 sm:-mb-7 sm:px-7">
-            <Button type="button" variant="outline" onClick={surpriseWorldDraft} className="rounded-xl"><Shuffle data-icon="inline-start" /> Surprise me</Button>
-            <Button type="button" onClick={applyWorldDraft} className="rounded-xl"><Sprout data-icon="inline-start" /> Visit this district</Button>
+          <DialogFooter className="sticky -bottom-5 mt-1 -mx-5 -mb-5 border-t border-border/70 bg-background/95 px-5 py-3 backdrop-blur-md sm:-bottom-7 sm:-mx-7 sm:-mb-7 sm:px-7">
+            <Button type="button" variant="outline" onClick={surpriseWorldDraft} className="min-h-11 rounded-xl"><Shuffle data-icon="inline-start" aria-hidden="true" /> Surprise Me</Button>
+            <Button type="button" onClick={applyWorldDraft} className="min-h-11 rounded-xl"><Sprout data-icon="inline-start" aria-hidden="true" /> Visit District</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <DialogContent className="max-h-[88vh] max-w-[900px] overflow-y-auto rounded-[28px] p-5 sm:max-w-[900px] sm:p-7">
+        <DialogContent className="max-h-[88vh] max-w-[900px] overscroll-contain overflow-y-auto rounded-[28px] p-5 sm:max-w-[900px] sm:p-7">
           <DialogHeader>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">Pip’s complete construction ledger</p>
-            <DialogTitle className="text-2xl font-semibold tracking-[-0.045em] sm:text-3xl">Every minute constructs the simulation.</DialogTitle>
+            <DialogTitle className="text-balance text-2xl font-semibold tracking-[-0.045em] sm:text-3xl">Every Minute Constructs the Simulation</DialogTitle>
             <DialogDescription className="max-w-2xl leading-6">
               Each session cycles through fourteen shared construction actions plus ten biome-specific story beats, while the renderer schedules dozens of primitive reveals during each stretch and hundreds across the full district. Pip walks from footing stone to frame, bridge plank, coral branch, lantern, crystal, or rooftop detail. Every district remembers twelve visual construction chapters; later focus sessions remain tracked as upkeep. The continent is deliberately bounded and connected, so paths, district boundaries, one shared multi-storey interior, and ten signature landmarks can be composed in detail instead of repeating forever.
             </DialogDescription>

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { createNoise2D } from 'simplex-noise';
 
 import { BIOME_ATLAS, BIOME_BY_ID, type BiomeId, type WorldConfig } from './world-config';
@@ -108,6 +109,7 @@ const HERO_CENTER_X = 8.6;
 const HERO_CENTER_Z = -0.35;
 const DISTRICT_SCALE_X = 1.35;
 const DISTRICT_SCALE_Z = 1.35;
+const DAY_CYCLE_SECONDS = 480;
 
 function districtWorldPosition(biome: BiomeId) {
   const district = BIOME_BY_ID[biome];
@@ -219,10 +221,16 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
   const completedRef = useRef(completed);
   const onSecretRef = useRef(onSecret);
   const viewModeRef = useRef<'first' | 'third'>('third');
+  const runModeRef = useRef(false);
+  const dayCycleAutoRef = useRef(true);
   const [hoveredSecret, setHoveredSecret] = useState<string | null>(null);
   const [location, setLocation] = useState('Town green · ground level');
   const [mouseCaptured, setMouseCaptured] = useState(false);
   const [mouseLookFallback, setMouseLookFallback] = useState(false);
+  const [motionReduced, setMotionReduced] = useState(false);
+  const [runMode, setRunMode] = useState(false);
+  const [dayCycleAuto, setDayCycleAuto] = useState(true);
+  const [dayPhaseLabel, setDayPhaseLabel] = useState('Daylight');
   const [travelled, setTravelled] = useState(0);
   const [viewMode, setViewMode] = useState<'first' | 'third'>('third');
 
@@ -232,6 +240,8 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
   useEffect(() => { completedRef.current = completed; }, [completed]);
   useEffect(() => { onSecretRef.current = onSecret; }, [onSecret]);
   useEffect(() => { viewModeRef.current = viewMode; }, [viewMode]);
+  useEffect(() => { runModeRef.current = runMode; }, [runMode]);
+  useEffect(() => { dayCycleAutoRef.current = dayCycleAuto; }, [dayCycleAuto]);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -239,6 +249,11 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
 
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const mobile = window.innerWidth < 760;
+    const motionPreferenceTimer = window.setTimeout(() => {
+      setMotionReduced(reduceMotion);
+      if (reduceMotion) setDayCycleAuto(false);
+    }, 0);
+    if (reduceMotion) dayCycleAutoRef.current = false;
     const palette = PALETTES[config.biome];
     const light = LIGHTING[config.time];
     const rootSeed = `${seed}|continent-v3|${config.density}|${config.size}`;
@@ -251,13 +266,55 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       ...districtWorldPosition(definition.id),
     }));
     const selectedDistrict = districtWorldPosition(config.biome);
+    const alpineCenter = districtWorldPosition('alpine');
+    const volcanicCenter = districtWorldPosition('volcanic');
+    const crystalCenter = districtWorldPosition('crystal');
+    const moonlitCenter = districtWorldPosition('moonlit');
+    const mountainPeaks: Array<{ biome: BiomeId; height: number; spread: number; x: number; z: number }> = [
+      { biome: 'alpine', height: 8.8, spread: 34, x: alpineCenter.x - 12, z: alpineCenter.z - 11 },
+      { biome: 'alpine', height: 7.2, spread: 28, x: alpineCenter.x + 1, z: alpineCenter.z - 14 },
+      { biome: 'alpine', height: 6.5, spread: 31, x: alpineCenter.x + 13, z: alpineCenter.z - 8 },
+      { biome: 'alpine', height: 5.8, spread: 26, x: alpineCenter.x - 15, z: alpineCenter.z + 4 },
+      { biome: 'volcanic', height: 5.4, spread: 30, x: volcanicCenter.x + 12, z: volcanicCenter.z - 10 },
+      { biome: 'volcanic', height: 4.6, spread: 24, x: volcanicCenter.x - 13, z: volcanicCenter.z - 12 },
+      { biome: 'crystal', height: 5.5, spread: 27, x: crystalCenter.x - 11, z: crystalCenter.z + 10 },
+      { biome: 'crystal', height: 4.8, spread: 24, x: crystalCenter.x + 9, z: crystalCenter.z - 5 },
+      { biome: 'moonlit', height: 4.2, spread: 28, x: moonlitCenter.x + 7, z: moonlitCenter.z - 12 },
+    ];
 
     function nearestDistricts(x: number, z: number) {
       const boundaryWarpX = detailNoise(x * 0.018 + 91, z * 0.018 - 63) * 5.5;
       const boundaryWarpZ = detailNoise(x * 0.018 - 27, z * 0.018 + 39) * 5.5;
-      return districts
-        .map((district) => ({ district, distance: Math.hypot(x + boundaryWarpX - district.x, z + boundaryWarpZ - district.z) }))
-        .sort((left, right) => left.distance - right.distance);
+      let first = districts[0];
+      let second = districts[0];
+      let third = districts[0];
+      let firstDistance = Number.POSITIVE_INFINITY;
+      let secondDistance = Number.POSITIVE_INFINITY;
+      let thirdDistance = Number.POSITIVE_INFINITY;
+      for (const district of districts) {
+        const distance = Math.hypot(x + boundaryWarpX - district.x, z + boundaryWarpZ - district.z);
+        if (distance < firstDistance) {
+          third = second;
+          thirdDistance = secondDistance;
+          second = first;
+          secondDistance = firstDistance;
+          first = district;
+          firstDistance = distance;
+        } else if (distance < secondDistance) {
+          third = second;
+          thirdDistance = secondDistance;
+          second = district;
+          secondDistance = distance;
+        } else if (distance < thirdDistance) {
+          third = district;
+          thirdDistance = distance;
+        }
+      }
+      return [
+        { district: first, distance: firstDistance },
+        { district: second, distance: secondDistance },
+        { district: third, distance: thirdDistance },
+      ];
     }
 
     function terrainBiomeAt(x: number, z: number) {
@@ -328,6 +385,13 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       let rawHeight = nearest.reduce((total, { district }, index) => (
         total + rawBiomeHeight(district.id, px, pz, octave, ridge) * weights[index]
       ), 0) / totalWeight;
+      for (const peak of mountainPeaks) {
+        const nearestIndex = nearest.findIndex(({ district }) => district.id === peak.biome);
+        if (nearestIndex < 0) continue;
+        const regionAffinity = weights[nearestIndex] / totalWeight;
+        const distanceSquared = (x - peak.x) ** 2 + (z - peak.z) ** 2;
+        rawHeight += Math.exp(-distanceSquared / peak.spread) * peak.height * Math.min(1, regionAffinity * 2.8);
+      }
       const townDistance = Math.hypot(x - TOWN_CENTER_X, z - TOWN_CENTER_Z);
       const townBlend = 1 - smoothstep(9.5, 15.5, townDistance);
       rawHeight = THREE.MathUtils.lerp(rawHeight, 1.02, townBlend * 0.9);
@@ -358,6 +422,28 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(palette.sky);
     scene.fog = new THREE.FogExp2(palette.fog, config.time === 'night' ? 0.0115 : 0.0085);
+    const daySky = new THREE.Color(palette.sky);
+    const nightSky = new THREE.Color('#13213a');
+    const goldenSky = new THREE.Color('#e9a878');
+    const dayFog = new THREE.Color(palette.fog);
+    const nightFog = new THREE.Color('#26384d');
+    const goldenFog = new THREE.Color('#c68b72');
+    const dayHemisphere = new THREE.Color(LIGHTING.day.hemi);
+    const nightHemisphere = new THREE.Color(LIGHTING.night.hemi);
+    const dayGroundLight = new THREE.Color(LIGHTING.day.ground);
+    const nightGroundLight = new THREE.Color(LIGHTING.night.ground);
+    const daySun = new THREE.Color(LIGHTING.day.sun);
+    const goldenSun = new THREE.Color(LIGHTING.golden.sun);
+    const nightSun = new THREE.Color(LIGHTING.night.sun);
+    const dayWater = new THREE.Color(palette.water);
+    const nightWater = new THREE.Color('#244d68');
+    const skyColor = new THREE.Color();
+    const fogColor = new THREE.Color();
+    const lightColor = new THREE.Color();
+    let solarPhase = config.time === 'night' ? 0.03
+      : config.time === 'twilight' ? 0.22
+        : config.time === 'golden' ? 0.66
+          : 0.5;
 
     const camera = new THREE.PerspectiveCamera(config.camera === 'explore' ? 49 : 40, 1, 0.1, 260);
     camera.position.set(
@@ -377,6 +463,13 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     renderer.domElement.setAttribute('aria-label', `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Use W A S D or arrow keys to walk Pip. In third person, drag to orbit and scroll to zoom. In first person, click the world to capture the mouse and press Escape to release it.`);
     renderer.domElement.style.touchAction = 'none';
     mount.insertBefore(renderer.domElement, mount.firstChild);
+    const labelRenderer = new CSS2DRenderer();
+    labelRenderer.domElement.setAttribute('aria-hidden', 'true');
+    labelRenderer.domElement.style.position = 'absolute';
+    labelRenderer.domElement.style.inset = '0';
+    labelRenderer.domElement.style.pointerEvents = 'none';
+    labelRenderer.domElement.style.zIndex = '8';
+    mount.insertBefore(labelRenderer.domElement, renderer.domElement.nextSibling);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !reduceMotion;
@@ -388,7 +481,8 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     controls.maxPolarAngle = Math.PI * 0.48;
     controls.target.set(selectedDistrict.x, districtLevel(config.biome) + 1.1, selectedDistrict.z);
 
-    scene.add(new THREE.HemisphereLight(light.hemi, light.ground, light.intensity));
+    const hemisphere = new THREE.HemisphereLight(light.hemi, light.ground, light.intensity);
+    scene.add(hemisphere);
     const sun = new THREE.DirectionalLight(light.sun, light.sunIntensity);
     sun.position.set(-18, 26, 14);
     sun.castShadow = true;
@@ -442,6 +536,10 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       b: new THREE.Color(PALETTES[id].grass[1]),
       c: new THREE.Color(PALETTES[id].grass[2]),
     }])) as Record<BiomeId, { a: THREE.Color; b: THREE.Color; c: THREE.Color }>;
+    const terrainMapColors = Object.fromEntries(BIOME_ATLAS.map(({ id, mapColor }) => [
+      id,
+      new THREE.Color(mapColor),
+    ])) as Record<BiomeId, THREE.Color>;
 
     function mesh(geometry: THREE.BufferGeometry, material: THREE.Material, position: [number, number, number], castShadow = true) {
       const object = new THREE.Mesh(geometry, material);
@@ -459,6 +557,126 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     water.rotation.x = -Math.PI / 2;
     water.receiveShadow = true;
     scene.add(water);
+
+    const borderMaterials = Object.fromEntries(BIOME_ATLAS.map((biome) => [biome.id, new THREE.MeshStandardMaterial({
+      color: biome.mapColor,
+      emissive: biome.mapColor,
+      emissiveIntensity: 0.14,
+      roughness: 0.78,
+    })])) as Record<BiomeId, THREE.MeshStandardMaterial>;
+    const boundaryPositions: number[] = [];
+    const boundaryColors: number[] = [];
+    const selectedBoundaryPositions: number[] = [];
+    const boundaryMarkers = new THREE.Group();
+    let boundaryCount = 0;
+    const boundaryStep = 3.4;
+
+    function recordBoundary(x1: number, z1: number, x2: number, z2: number, leftBiome: BiomeId, rightBiome: BiomeId) {
+      const y1 = Math.max(0.14, heightAt(x1, z1) + 0.18);
+      const y2 = Math.max(0.14, heightAt(x2, z2) + 0.18);
+      boundaryPositions.push(x1, y1, z1, x2, y2, z2);
+      const leftColor = new THREE.Color(BIOME_BY_ID[leftBiome].mapColor);
+      const rightColor = new THREE.Color(BIOME_BY_ID[rightBiome].mapColor);
+      boundaryColors.push(leftColor.r, leftColor.g, leftColor.b, rightColor.r, rightColor.g, rightColor.b);
+      if (leftBiome === config.biome || rightBiome === config.biome) {
+        selectedBoundaryPositions.push(x1, y1 + 0.035, z1, x2, y2 + 0.035, z2);
+      }
+      if (boundaryCount % 7 === 0) {
+        const markerX = (x1 + x2) / 2;
+        const markerZ = (z1 + z2) / 2;
+        const markerY = Math.max(0.14, heightAt(markerX, markerZ));
+        const marker = new THREE.Group();
+        marker.position.set(markerX, markerY, markerZ);
+        marker.add(mesh(new THREE.CylinderGeometry(0.045, 0.065, 0.5, 7), borderMaterials[leftBiome], [-0.06, 0.25, 0], false));
+        marker.add(mesh(new THREE.CylinderGeometry(0.045, 0.065, 0.5, 7), borderMaterials[rightBiome], [0.06, 0.25, 0], false));
+        marker.add(mesh(new THREE.SphereGeometry(0.09, 8, 6), leftBiome === config.biome || rightBiome === config.biome ? materials.gold : materials.white, [0, 0.54, 0], false));
+        boundaryMarkers.add(marker);
+      }
+      boundaryCount += 1;
+    }
+
+    for (let z = -MAP_HALF_EXTENT + boundaryStep; z < MAP_HALF_EXTENT - boundaryStep; z += boundaryStep) {
+      for (let x = -MAP_HALF_EXTENT + boundaryStep; x < MAP_HALF_EXTENT - boundaryStep; x += boundaryStep) {
+        const currentBiome = terrainBiomeAt(x, z);
+        const eastBiome = terrainBiomeAt(x + boundaryStep, z);
+        const southBiome = terrainBiomeAt(x, z + boundaryStep);
+        if (currentBiome !== eastBiome) recordBoundary(x + boundaryStep / 2, z - boundaryStep / 2, x + boundaryStep / 2, z + boundaryStep / 2, currentBiome, eastBiome);
+        if (currentBiome !== southBiome) recordBoundary(x - boundaryStep / 2, z + boundaryStep / 2, x + boundaryStep / 2, z + boundaryStep / 2, currentBiome, southBiome);
+      }
+    }
+    const boundaryGeometry = new THREE.BufferGeometry();
+    boundaryGeometry.setAttribute('position', new THREE.Float32BufferAttribute(boundaryPositions, 3));
+    boundaryGeometry.setAttribute('color', new THREE.Float32BufferAttribute(boundaryColors, 3));
+    const territoryBorders = new THREE.LineSegments(boundaryGeometry, new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    }));
+    territoryBorders.renderOrder = 5;
+    scene.add(territoryBorders, boundaryMarkers);
+    if (selectedBoundaryPositions.length > 0) {
+      const selectedGeometry = new THREE.BufferGeometry();
+      selectedGeometry.setAttribute('position', new THREE.Float32BufferAttribute(selectedBoundaryPositions, 3));
+      const selectedBorders = new THREE.LineSegments(selectedGeometry, new THREE.LineBasicMaterial({
+        color: '#fff2a8',
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false,
+      }));
+      selectedBorders.renderOrder = 6;
+      scene.add(selectedBorders);
+    }
+
+    const districtLabels: Array<{ biome: BiomeId; element: HTMLDivElement; object: CSS2DObject; x: number; z: number }> = [];
+    districts.forEach((district, index) => {
+      const angle = index / districts.length * Math.PI * 2 + 0.32;
+      const signX = district.x + Math.cos(angle) * 7.2;
+      const signZ = district.z + Math.sin(angle) * 6.1;
+      const signY = landmarkGround(signX, signZ);
+      const sign = new THREE.Group();
+      sign.position.set(signX, signY, signZ);
+      sign.add(mesh(new THREE.CylinderGeometry(0.055, 0.085, 1.65, 7), materials.darkWood, [-0.62, 0.82, 0], false));
+      sign.add(mesh(new THREE.CylinderGeometry(0.055, 0.085, 1.65, 7), materials.darkWood, [0.62, 0.82, 0], false));
+      sign.add(mesh(new THREE.BoxGeometry(1.68, 0.64, 0.12), borderMaterials[district.id], [0, 1.38, 0], false));
+      sign.add(mesh(new THREE.BoxGeometry(1.9, 0.08, 0.18), district.id === config.biome ? materials.gold : materials.white, [0, 1.73, 0], false));
+      scene.add(sign);
+
+      const label = document.createElement('div');
+      label.style.cssText = [
+        'max-width:210px',
+        'border-radius:12px',
+        `border:2px solid ${district.id === config.biome ? '#fff2a8' : district.mapColor}`,
+        'background:rgba(27,46,42,.88)',
+        'box-shadow:0 8px 22px rgba(16,31,28,.24)',
+        'color:#fffdf4',
+        'padding:7px 10px',
+        'text-align:center',
+        'font:700 10px/1.25 system-ui,sans-serif',
+        'letter-spacing:.035em',
+        'transform:translateY(-8px)',
+        reduceMotion ? 'transition:none' : 'transition:opacity 180ms ease,transform 180ms ease',
+        'opacity:0',
+        'white-space:normal',
+      ].join(';');
+      const title = document.createElement('strong');
+      title.style.display = 'block';
+      title.style.fontSize = '11px';
+      title.textContent = `${district.icon} ${district.name}`;
+      const detail = document.createElement('span');
+      detail.style.display = 'block';
+      detail.style.marginTop = '3px';
+      detail.style.color = '#d8e5d7';
+      detail.style.fontSize = '8px';
+      detail.style.fontWeight = '600';
+      detail.textContent = district.signature;
+      label.insertAdjacentElement('beforeend', title);
+      label.insertAdjacentElement('beforeend', detail);
+      const labelObject = new CSS2DObject(label);
+      labelObject.position.set(signX, signY + 2.02, signZ);
+      scene.add(labelObject);
+      districtLabels.push({ biome: district.id, element: label, object: labelObject, x: signX, z: signZ });
+    });
 
     const trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.14, 1, 7), materials.bark, MAX_TREES);
     const crownLowerMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.64, 1.25, 8), materials.foliageDark, MAX_TREES);
@@ -500,6 +718,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       const reefSand = new THREE.Color('#d8c89b');
       const crystalStone = new THREE.Color('#655d91');
       const color = new THREE.Color();
+      const borderTint = new THREE.Color();
       const normal = new THREE.Vector3();
       const sample = 0.24;
       for (let index = 0; index < positions.count; index += 1) {
@@ -516,13 +735,19 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         normals[index * 3 + 1] = normal.y;
         normals[index * 3 + 2] = normal.z;
         const moisture = moistureNoise(worldX * 0.045 + 30, worldZ * 0.045 - 50) * 0.5 + 0.5;
-        const terrainBiome = terrainBiomeAt(worldX, worldZ);
+        const nearestTerrain = nearestDistricts(worldX, worldZ);
+        const terrainBiome = nearestTerrain[0].district.id;
         const terrainColors = terrainColorSets[terrainBiome];
         if (height < 0.14) color.copy(terrainBiome === 'coral' ? reefSand : sand);
         else if (terrainBiome === 'alpine' && height > 3.9) color.copy(snow);
         else if (terrainBiome === 'volcanic') color.copy(lavaStone).lerp(terrainColors.b, moisture * 0.18);
         else if (terrainBiome === 'crystal' && height > 2.6) color.copy(crystalStone).lerp(terrainColors.c, 0.24);
         else color.copy(moisture > 0.62 ? terrainColors.a : moisture < 0.31 ? terrainColors.c : terrainColors.b);
+        const borderStrength = 1 - smoothstep(0.45, 2.35, nearestTerrain[1].distance - nearestTerrain[0].distance);
+        if (borderStrength > 0.01 && height > 0.08) {
+          borderTint.copy(terrainMapColors[terrainBiome]).lerp(terrainMapColors[nearestTerrain[1].district.id], 0.5);
+          color.lerp(borderTint, borderStrength * 0.3);
+        }
         color.offsetHSL(hash01(rootSeed, 'terrain-color', Math.round(worldX * 4), Math.round(worldZ * 4)) * 0.018 - 0.009, 0, (moisture - 0.5) * 0.05);
         colors[index * 3] = color.r;
         colors[index * 3 + 1] = color.g;
@@ -1700,6 +1925,36 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     }
     scene.add(clouds);
 
+    const starPositions: number[] = [];
+    const starCount = mobile ? 240 : 460;
+    for (let index = 0; index < starCount; index += 1) {
+      const angle = hash01(rootSeed, 'star-angle', index) * Math.PI * 2;
+      const radius = 44 + hash01(rootSeed, 'star-radius', index) * 78;
+      starPositions.push(
+        Math.cos(angle) * radius,
+        27 + hash01(rootSeed, 'star-height', index) * 34,
+        Math.sin(angle) * radius,
+      );
+    }
+    const starGeometry = new THREE.BufferGeometry();
+    starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+    const starMaterial = new THREE.PointsMaterial({
+      color: '#e9f3ff',
+      depthWrite: false,
+      opacity: 0,
+      size: mobile ? 0.14 : 0.18,
+      sizeAttenuation: true,
+      transparent: true,
+    });
+    const stars = new THREE.Points(starGeometry, starMaterial);
+    scene.add(stars);
+
+    const sunDiscMaterial = new THREE.MeshBasicMaterial({ color: '#fff2c7', opacity: 0.92, transparent: true });
+    const sunDisc = mesh(new THREE.SphereGeometry(1.05, 18, 12), sunDiscMaterial, [0, 40, 0], false);
+    const moonMaterial = new THREE.MeshBasicMaterial({ color: '#dce8ff', opacity: 0, transparent: true });
+    const moon = mesh(new THREE.SphereGeometry(0.86, 18, 12), moonMaterial, [0, 40, 0], false);
+    scene.add(sunDisc, moon);
+
     const particles: THREE.Points[] = [];
     if (config.weather !== 'clear' || config.time === 'night') {
       const count = config.weather === 'rain' ? (mobile ? 420 : 1000) : config.weather === 'snow' ? (mobile ? 260 : 620) : (mobile ? 90 : 180);
@@ -1723,6 +1978,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
 
     const inputs = { down: false, left: false, right: false, up: false };
     let manualUntil = 0;
+    let shiftRunning = false;
 
     function setInput(direction: keyof typeof inputs, value: boolean) {
       inputs[direction] = value;
@@ -1744,7 +2000,12 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
 
     function keyHandler(event: KeyboardEvent, value: boolean) {
       const target = event.target as HTMLElement | null;
-      if (target?.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
+      const isTyping = target?.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
+      if (event.key === 'Shift') {
+        if (!isTyping || !value) shiftRunning = value;
+        return;
+      }
+      if (isTyping) return;
       if (event.key === 'Escape' && value && !event.repeat && viewModeRef.current === 'first') {
         event.preventDefault();
         if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
@@ -1763,8 +2024,16 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     }
     const onKeyDown = (event: KeyboardEvent) => keyHandler(event, true);
     const onKeyUp = (event: KeyboardEvent) => keyHandler(event, false);
+    const onWindowBlur = () => {
+      inputs.up = false;
+      inputs.down = false;
+      inputs.left = false;
+      inputs.right = false;
+      shiftRunning = false;
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
 
     const dpadButtons = Array.from(mount.querySelectorAll<HTMLButtonElement>('[data-move]'));
     const dpadCleanups: Array<() => void> = [];
@@ -2021,6 +2290,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
+      labelRenderer.setSize(width, height);
     }
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(mount);
@@ -2031,6 +2301,31 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       const delta = Math.min(0.05, Math.max(0.001, (now - lastFrameAt) / 1000));
       lastFrameAt = now;
       elapsed += delta;
+      if (dayCycleAutoRef.current && !reduceMotion) solarPhase = (solarPhase + delta / DAY_CYCLE_SECONDS) % 1;
+      const solarAngle = solarPhase * Math.PI * 2 - Math.PI / 2;
+      const sunHeight = Math.sin(solarAngle);
+      const daylight = smoothstep(-0.18, 0.23, sunHeight);
+      const goldenMix = Math.exp(-Math.pow(sunHeight / 0.24, 2));
+      skyColor.copy(nightSky).lerp(daySky, daylight).lerp(goldenSky, goldenMix * 0.42);
+      fogColor.copy(nightFog).lerp(dayFog, daylight).lerp(goldenFog, goldenMix * 0.28);
+      if (scene.background instanceof THREE.Color) scene.background.copy(skyColor);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.copy(fogColor);
+        scene.fog.density = THREE.MathUtils.lerp(0.0116, 0.00835, daylight);
+      }
+      hemisphere.color.copy(nightHemisphere).lerp(dayHemisphere, daylight);
+      hemisphere.groundColor.copy(nightGroundLight).lerp(dayGroundLight, daylight);
+      hemisphere.intensity = THREE.MathUtils.lerp(0.86, 2.22, daylight) + goldenMix * 0.08;
+      lightColor.copy(nightSun).lerp(daySun, daylight).lerp(goldenSun, goldenMix * 0.52);
+      sun.color.copy(lightColor);
+      sun.intensity = THREE.MathUtils.lerp(0.46, 4.05, daylight) + goldenMix * 0.3;
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(0.9, 1.03, daylight);
+      starMaterial.opacity = (1 - daylight) * 0.9;
+      sunDiscMaterial.opacity = smoothstep(-0.02, 0.16, sunHeight) * 0.92;
+      moonMaterial.opacity = (1 - daylight) * 0.88;
+      waterMaterial.color.copy(nightWater).lerp(dayWater, daylight);
+      cloudMaterial.opacity = THREE.MathUtils.lerp(0.16, 0.48, daylight);
+      for (const kit of Object.values(materialKits)) kit.window.emissiveIntensity = THREE.MathUtils.lerp(1.18, 0.24, daylight);
       const buildProgress = effectiveProgress();
       const globalBuildProgress = effectiveGlobalProgress();
 
@@ -2076,9 +2371,10 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           if (desired.length() < 0.55) desired.set(0, 0, 0);
         }
       }
-      if (desired.lengthSq() > 0) desired.normalize().multiplyScalar(hasManualInput ? 3.7 : 2.2);
-      velocity.x = THREE.MathUtils.damp(velocity.x, desired.x, hasManualInput ? 8 : 4.5, delta);
-      velocity.z = THREE.MathUtils.damp(velocity.z, desired.z, hasManualInput ? 8 : 4.5, delta);
+      const sprinting = hasManualInput && (runModeRef.current || shiftRunning);
+      if (desired.lengthSq() > 0) desired.normalize().multiplyScalar(hasManualInput ? sprinting ? 6.15 : 3.7 : 2.2);
+      velocity.x = THREE.MathUtils.damp(velocity.x, desired.x, hasManualInput ? sprinting ? 10 : 8 : 4.5, delta);
+      velocity.z = THREE.MathUtils.damp(velocity.z, desired.z, hasManualInput ? sprinting ? 10 : 8 : 4.5, delta);
       const candidateX = pip.root.position.x + velocity.x * delta;
       if (canStandAt(candidateX, pip.root.position.z, pip.root.position.y, buildProgress)) pip.root.position.x = candidateX;
       else velocity.x = 0;
@@ -2143,8 +2439,8 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           points.position.y = Math.sin(elapsed * 0.6) * 0.16;
         }
       });
-      clouds.position.x = Math.sin(elapsed * 0.015) * 5;
-      waterMaterial.opacity = (config.time === 'night' ? 0.6 : 0.7) + Math.sin(elapsed * 0.45) * 0.025;
+      if (!reduceMotion) clouds.position.x = Math.sin(elapsed * 0.015) * 5;
+      waterMaterial.opacity = THREE.MathUtils.lerp(0.61, 0.72, daylight) + (reduceMotion ? 0 : Math.sin(elapsed * 0.45) * 0.025);
 
       if (moving.windmill && progressForBiome('meadow') >= 0.81) moving.windmill.rotation.z -= delta * 0.62;
       moving.signatures.forEach(({ biome, object, revealAt }) => {
@@ -2186,13 +2482,44 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         controls.target.y = THREE.MathUtils.damp(controls.target.y, pip.root.position.y + 1.05, 5, delta);
       }
       lastPipPosition.copy(pip.root.position);
-      sun.position.set(pip.root.position.x - 18, pip.root.position.y + 26, pip.root.position.z + 14);
+      const celestialX = Math.cos(solarAngle) * 52;
+      const celestialY = 9 + Math.max(-0.08, sunHeight) * 38;
+      const celestialZ = Math.sin(solarAngle * 0.42) * 24;
+      sun.position.set(pip.root.position.x + celestialX, pip.root.position.y + Math.max(9, celestialY), pip.root.position.z + celestialZ);
       sun.target.position.copy(pip.root.position);
-      if (completedRef.current) sun.intensity = light.sunIntensity + Math.sin(elapsed * 1.2) * 0.13;
+      sunDisc.position.set(pip.root.position.x + celestialX, pip.root.position.y + celestialY, pip.root.position.z + celestialZ);
+      moon.position.set(pip.root.position.x - celestialX, pip.root.position.y + 15 + Math.max(0, -sunHeight) * 28, pip.root.position.z - celestialZ);
+      if (completedRef.current && !reduceMotion) sun.intensity += Math.sin(elapsed * 1.2) * 0.1;
+      let nearestLabel = districtLabels[0];
+      let nearestLabelDistance = Number.POSITIVE_INFINITY;
+      for (const label of districtLabels) {
+        const distanceSquared = (pip.root.position.x - label.x) ** 2 + (pip.root.position.z - label.z) ** 2;
+        if (distanceSquared < nearestLabelDistance) {
+          nearestLabel = label;
+          nearestLabelDistance = distanceSquared;
+        }
+      }
+      for (const label of districtLabels) {
+        const distanceSquared = (pip.root.position.x - label.x) ** 2 + (pip.root.position.z - label.z) ** 2;
+        const shouldShow = (label === nearestLabel && distanceSquared < 38 ** 2)
+          || (label.biome === config.biome && distanceSquared < 18 ** 2);
+        const visibility = shouldShow ? 'visible' : 'hidden';
+        if (label.element.style.visibility !== visibility) {
+          label.element.style.visibility = visibility;
+          label.element.style.opacity = shouldShow ? '1' : '0';
+        }
+      }
       if (controls.enabled) controls.update();
       renderer.render(scene, camera);
+      labelRenderer.render(scene, camera);
       if (frame % 45 === 0) {
         const nearest = nearestDistricts(pip.root.position.x, pip.root.position.z)[0].district;
+        const nextPhaseLabel = solarPhase < 0.18 || solarPhase >= 0.9 ? 'Night'
+          : solarPhase < 0.34 ? 'Dawn'
+            : solarPhase < 0.66 ? 'Daylight'
+              : solarPhase < 0.82 ? 'Golden hour'
+                : 'Twilight';
+        setDayPhaseLabel(nextPhaseLabel);
         setTravelled(Math.floor(Math.hypot(pip.root.position.x - selectedDistrict.x, pip.root.position.z - selectedDistrict.z)));
         setLocation(insideHeroHouse && heroHouse
           ? `${heroHouse.name} · ${houseFloor === 1 ? 'upstairs' : 'ground floor'}`
@@ -2203,6 +2530,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     renderer.setAnimationLoop(animate);
 
     return () => {
+      window.clearTimeout(motionPreferenceTimer);
       resizeObserver.disconnect();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -2215,16 +2543,18 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       document.removeEventListener('pointerlockerror', onPointerLockError);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       dpadCleanups.forEach((cleanup) => cleanup());
       controls.dispose();
       scene.traverse((object) => {
-        if (!(object instanceof THREE.Mesh) && !(object instanceof THREE.Points)) return;
+        if (!(object instanceof THREE.Mesh) && !(object instanceof THREE.Points) && !(object instanceof THREE.Line)) return;
         object.geometry.dispose();
         const objectMaterials = Array.isArray(object.material) ? object.material : [object.material];
         objectMaterials.forEach((material) => material.dispose());
       });
       renderer.dispose();
       renderer.domElement.remove();
+      labelRenderer.domElement.remove();
       setMouseCaptured(false);
       setMouseLookFallback(false);
     };
@@ -2235,14 +2565,29 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       <button
         type="button"
         onClick={() => setViewMode((previous) => previous === 'third' ? 'first' : 'third')}
-        className="absolute right-3 top-[74px] z-30 rounded-full border border-white/35 bg-[#263426]/72 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md transition hover:bg-[#263426]/88 sm:right-5 sm:top-[78px]"
+        className="absolute right-3 top-[74px] z-30 min-h-11 rounded-full border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[78px]"
         aria-label={viewMode === 'third' ? 'Enter first-person view' : 'Return to third-person view'}
       >
         {viewMode === 'third' ? 'Enter first person' : 'Show Pip'}
       </button>
+      <button
+        type="button"
+        onClick={() => setDayCycleAuto((previous) => {
+          const next = !previous;
+          dayCycleAutoRef.current = next;
+          return next;
+        })}
+        disabled={motionReduced}
+        aria-pressed={dayCycleAuto}
+        aria-label={motionReduced ? 'Automatic day and night is paused by reduced motion settings' : `${dayCycleAuto ? 'Pause' : 'Resume'} the automatic day and night cycle. Current phase: ${dayPhaseLabel}`}
+        className="absolute right-3 top-[122px] z-30 min-h-11 rounded-full border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] disabled:cursor-not-allowed disabled:opacity-70 sm:right-5 sm:top-[126px]"
+        title={motionReduced ? 'Paused for reduced motion' : dayCycleAuto ? 'Pause Day & Night' : 'Resume Day & Night'}
+      >
+        {motionReduced ? '◐ Static sky' : dayCycleAuto ? `◐ ${dayPhaseLabel} · auto` : `◐ ${dayPhaseLabel} · paused`}
+      </button>
       {viewMode === 'first' && <span className="pointer-events-none absolute left-1/2 top-1/2 z-20 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 shadow-[0_0_0_1px_rgba(29,42,29,0.35)]" aria-hidden="true" />}
       {viewMode === 'first' && (
-        <output aria-live="polite" className="pointer-events-none absolute right-3 top-[116px] z-30 rounded-full border border-white/30 bg-[#263426]/68 px-3 py-1.5 text-[8px] font-bold uppercase tracking-[0.1em] text-white/85 shadow-lg backdrop-blur-md sm:right-5 sm:top-[120px] sm:text-[9px]">
+        <output aria-live="polite" className="pointer-events-none absolute right-3 top-[172px] z-30 rounded-full border border-white/30 bg-[#263426]/68 px-3 py-1.5 text-[8px] font-bold uppercase tracking-[0.1em] text-white/85 shadow-lg backdrop-blur-md sm:right-5 sm:top-[176px] sm:text-[9px]">
           {mouseCaptured ? 'Mouse captured · Esc releases' : mouseLookFallback ? 'Pointer lock blocked · drag to look' : 'Click world to capture mouse'}
         </output>
       )}
@@ -2251,18 +2596,31 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           ? foundSecrets.includes(hoveredSecret) ? 'Oddity rediscovered · click it' : 'Something odd is here · click it'
           : `${location} · ${travelled}m from arrival`}
       </div>
-      <div className="absolute bottom-[116px] right-3 z-30 grid grid-cols-3 gap-1 sm:bottom-[122px] sm:right-5" aria-label="Move Pip">
+      <fieldset className="absolute bottom-[116px] right-3 z-30 m-0 grid min-w-0 grid-cols-3 gap-1 border-0 p-0 sm:bottom-[122px] sm:right-5" aria-label="Move Pip">
+        <button
+          type="button"
+          aria-pressed={runMode}
+          onClick={() => setRunMode((previous) => {
+            const next = !previous;
+            runModeRef.current = next;
+            return next;
+          })}
+          className="col-span-3 min-h-11 rounded-xl border border-white/40 bg-[#263426]/80 px-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#375134]/95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370]"
+          title="Toggle Running. You Can Also Hold Shift"
+        >
+          {runMode ? '⚡ Run on' : '🚶 Walk'} <span className="opacity-65">· Shift</span>
+        </button>
         <span />
         <button type="button" data-move="up" aria-label="Move Pip forward" className="world-move-button">↑</button>
         <span />
         <button type="button" data-move="left" aria-label="Move Pip left" className="world-move-button">←</button>
         <button type="button" data-move="down" aria-label="Move Pip backward" className="world-move-button">↓</button>
         <button type="button" data-move="right" aria-label="Move Pip right" className="world-move-button">→</button>
-      </div>
+      </fieldset>
       <div className="pointer-events-none absolute bottom-[122px] left-4 z-20 hidden rounded-full border border-white/30 bg-[#263426]/60 px-3 py-1.5 text-[9px] font-semibold text-white/75 backdrop-blur sm:block">
         {viewMode === 'first'
-          ? mouseCaptured ? 'Mouse captured · Esc releases · WASD to walk' : mouseLookFallback ? 'Drag to look · WASD to walk · F changes camera' : 'Click world for mouse look · drag on touch · F changes camera'
-          : `WASD to explore · ~${Math.round(MAP_HALF_EXTENT * 2)}m continent · F first person`}
+          ? mouseCaptured ? 'Mouse captured · Esc releases · WASD moves · Shift runs' : mouseLookFallback ? 'Drag to look · WASD moves · Shift runs · F changes camera' : 'Click world for mouse look · drag on touch · Shift runs'
+          : `WASD to explore · Shift to run · ~${Math.round(MAP_HALF_EXTENT * 2)}m continent · F first person`}
       </div>
     </div>
   );
