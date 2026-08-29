@@ -1,9 +1,10 @@
 # Moss & Minutes
 
-Moss & Minutes is a focus timer that grows a detailed, explorable miniature town while you work. It is a standalone Vinext/React and Three.js application hosted on Cloudflare Workers; it does not depend on OpenAI Sites or a `chatgpt.site` runtime.
+Moss & Minutes is a focus timer that grows one detailed, explorable storybook continent while you work. It is a standalone Vinext/React and Three.js application hosted on Cloudflare Workers; it does not depend on OpenAI Sites or a `chatgpt.site` runtime.
 
 - Live Worker: https://moss-and-minutes.ezwhallway.workers.dev
 - Source hosting: designed for a private GitHub repository
+- World: one connected, bounded continent roughly 150 metres across
 - Persistence: Cloudflare D1 for signed-in accounts, browser `localStorage` for guests
 - Authentication: private Google OpenID Connect flow, once configured
 
@@ -11,47 +12,63 @@ The repository can be private while the Worker URL remains reachable on the web.
 
 ## The current experience
 
-The earlier infinite-world experiment has been replaced by a deliberately finite atlas. Each biome is a hand-directed, roughly 98 × 98 metre map with deterministic seed variation, authored paths and landmarks, a town centre, ecology, intentional edges, and one detailed hero house.
+The earlier infinite-world experiment has been replaced by a deliberately bounded continent. Ten authored districts occupy permanent positions on one continuous terrain surface, with blended borders, biome-specific height rules, materials, ecology, atmosphere, and staged landmarks. Pip can walk between districts; selecting a district from the atlas starts the view there.
 
-A real timer session advances only the biome selected for that session. Each biome has a twelve-chapter visual construction arc, so the five-map atlas contains sixty visual chapters. Session and minute totals continue to accumulate after a biome's visual build reaches chapter twelve.
+A real timer session advances only the selected district. Each district has an independent twelve-chapter visual construction arc, for 120 visual chapters across the continent. Session and minute totals continue to accumulate after a district reaches chapter twelve, while its visual construction remains complete.
 
 During a timer:
 
-- The interface divides the session into 24 readable, biome-specific construction actions.
-- The Three.js renderer schedules dozens of smaller reveals during one chapter and hundreds across the complete twelve-chapter town: footing stones, floorboards, wall sections, stair treads, chairs, roof shingles, plants, trees, bridge pieces, lanterns, machines, and biome landmarks.
-- Pip walks toward the next construction target and animates while the map grows.
-- Completing a real session saves 24 chapter actions, focused minutes, XP, streak activity, and yearbook activity; it advances one visual biome chapter until that town reaches chapter twelve, then continues as tracked town upkeep.
+- The interface divides the session into 24 readable construction actions: eight shared building steps, ten district-specific steps, and six finishing steps.
+- The Three.js renderer schedules dozens of smaller primitive reveals during one chapter and hundreds across a complete district: footings, planks, wall sections, plants, bridges, machines, coral branches, crystals, lanterns, and landmark components.
+- Pip walks toward the selected district's next construction target and animates while that part of the continent grows.
+- Completing a real session saves 24 chapter actions, focused minutes, XP, streak activity, yearbook activity, and one visual chapter for the selected district.
 
 The timer includes 5, 15, 25, and 45 minute presets plus a custom range of 1–180 minutes.
 
 ### Preview modes
 
-- **One-minute build** animates the complete construction sequence in sixty seconds. It is a tour and does not save a session or grant XP.
-- **Finished preview** immediately reveals the selected biome at full visual completion. It does not save progress or grant XP.
-- **Explore today's additions** dismisses the completion card after a partial real chapter. **Explore the finished town** appears for a full preview or chapter-twelve town and leaves the completed map available to walk around.
+- **One-minute build** animates the selected district's complete construction sequence in sixty seconds. It is a tour and does not save a session or grant XP.
+- **Finished preview** immediately reveals the selected district at full visual completion. It does not save progress or grant XP.
+- **Explore today's additions** dismisses the completion card after a partial real chapter. **Explore the finished district** appears for a full preview or chapter-twelve district and leaves the world available to walk around.
 
-## The five-biome atlas
+## The connected atlas and minimap
 
-| Biome | Civic base | Unique district and atmosphere |
-| --- | --- | --- |
-| **Mosswick Meadow** | Hearth & Hedgerow Hall | River meadow, timber village, individually framed glasshouse, seed beds, apiary, garden pots, hedged lanes, warm fireflies |
-| **Cloudstep Peaks** | Cloudstep Expedition Lodge | Snowy highland basin, switchback trail, tiered observatory and moving telescope, hot spring, weather poles, alpine stone and timber |
-| **Ambervale Wood** | Copperleaf Library | Copper forest, ancient tree library, exterior spiral steps, shelves, harvest ring, pumpkins, covered woodland character |
-| **Tideglass Coast** | Tideglass Harbor House | Sheltered archipelago, plank-built dock, pilings, sailboat, buoys, striped lighthouse, rotating beacon, bright coastal palette |
-| **Starfall Hollow** | Starfall Astronomers' House | Night highlands, moonwell, crystal garden, glowing pillars and fungi, rotating armillary, violet and copper details |
+A compact, clickable minimap stays over the 3D scene. The full continent atlas shows all ten authored regions, their stable locations and boundaries, the selected district, chapter progress, focused minutes, and details built.
 
-The biome identity is fixed, but the Atlas Lab can vary the deterministic seed and ambience:
+- Press `M` anywhere outside a text field to open or close the full atlas.
+- Select a region in the minimap or full atlas to travel there. District changes are disabled while the timer is running.
+- The gold progress treatment shows how much of each district's twelve-chapter build has been saved.
+- The Atlas Lab changes the selected district, camera composition, ecology density, time, weather, and deterministic variation seed without erasing progress.
+
+The Atlas Lab provides:
 
 - Camera composition: diorama or explore
 - Ecology density: quiet, lush, or untamed
 - Time: day, golden hour, twilight, or night
 - Atmosphere: clear, fireflies, rain, or snow
 
-That produces 480 selectable biome/ambience combinations. A seed changes terrain and small placements without turning the project into an infinite or voxel map. Biome progress is keyed to the biome, not to the seed.
+Across ten districts, those controls produce 960 selectable district/ambience combinations. A seed varies the continuous terrain and small placements; it does not create an infinite map or a separate save slot. Progress is keyed to the district, not to the seed.
 
-## The hero house and exploration
+## The ten authored districts
 
-Every biome has one themed, enterable two-storey hero house. It is assembled as separate geometry rather than appearing as one solid model:
+All district structures in this table are detailed exterior set pieces. The shared enterable building is documented separately below.
+
+| District | Staged landmark and authored details |
+| --- | --- |
+| **Mosswick Meadow** | Framed glasshouse, translucent glazing, seed beds, five painted apiaries, kitchen-garden planters, creek bridge, turning windmill, and pocket railway |
+| **Cloudstep Peaks** | Thirty-four-slab switchback, tiered stone observatory, snow caps, rotating brass telescope, ringed hot spring, and route poles |
+| **Ambervale Wood** | Six-tier hollow-tree library, circular shelves, eighteen-step exterior spiral, canopy reading deck, branching copper crown, and pumpkin ring |
+| **Tideglass Coast** | Thirty-plank pier with piles, tapered striped lighthouse, balcony rail, glazed lantern room, rotating beacon, sailboat, and buoys |
+| **Starfall Hollow** | Constellation paths, luminous moonwell, twenty-two-stone rim, stargazer pillars, forty-two-crystal garden, rotating armillary, and glowing fungi |
+| **Pearlwake Reef** | Lagoon, glass-bottom pier, shell-rib observatory and viewing dome, living coral clusters, kelp garden, five shell homes, and rotating manta ferry |
+| **Cinderheart Caldera** | Concentric basalt terraces, molten ring and lava canals, tiered Emberforge, iron arches, rotating forge core, tool circle, and obsidian crown |
+| **Sundial Expanse** | Excavated forty-two-tile court, stepped Mirage Archive, ten alcoves, four cooling wind towers, giant working sundial, oasis, and palms |
+| **Glowfen Marsh** | Fifty-two-plank stilt boardwalk, luminous pools, giant lilies, six raised houses, root-woven chapel, reed roof, and suspended marsh lights |
+| **Prismfall Frontier** | Forty-eight-shard crystal canyon, seven modular research pods, circular refraction walk, seven-tier signal spire, orbital rings, and floating gravity orbs |
+
+## Atlas Hearth Guildhall and exploration
+
+The continent has one shared, fully enterable building: the **Atlas Hearth Guildhall** near its centre. It is a two-storey interior assembled from separate geometry rather than one solid model:
 
 - 28 foundation stones and 24 ground-floor planks
 - Split wall geometry around a genuinely open doorway
@@ -61,7 +78,9 @@ Every biome has one themed, enterable two-storey hero house. It is assembled as 
 - Upstairs bed, desk/map table, wall map, and stair railing
 - Layered roof planes, 24 shingle rows, chimney, sign, planters, tools, and barrels
 
-Simple collision boxes stop Pip walking through the main walls and large furniture. Walking along the staircase changes Pip's floor height, allowing travel between the ground floor and upstairs. In third person, the hero-house roof hides while Pip is inside so both floors remain readable.
+Simple collision boxes stop Pip walking through the Guildhall's main walls and large furniture. Walking along the staircase changes Pip's floor height, allowing travel between the ground floor and upstairs. In third person, its roof hides while Pip is inside so both floors remain readable.
+
+The district homes, observatories, library, lighthouse, forge, archive, stilt houses, research pods, greenhouse, station, and other landmark structures are currently exterior set pieces; they do not contain complete walkable rooms.
 
 ### Controls
 
@@ -69,14 +88,19 @@ Simple collision boxes stop Pip walking through the main walls and large furnitu
 | --- | --- |
 | `W A S D` or arrow keys | Move Pip |
 | On-screen direction pad | Move Pip on touch or with a pointer |
+| `M` | Open or close the full continent atlas outside text fields |
+| Select a minimap or atlas region | Travel to that district while the timer is not running |
 | Drag in third person | Orbit around Pip |
 | Wheel/pinch in third person | Zoom within the configured camera limits |
 | `F` or **Enter first person / Show Pip** | Toggle first- and third-person views |
-| Drag in first person | Look left/right and up/down |
+| Click the 3D world in first person on desktop | Capture the mouse with pointer lock |
+| Move the mouse while captured | Look left/right and up/down without reaching the screen edge |
+| `Escape` | Release captured mouse; press again to leave first person |
+| Drag in first person on touch or without pointer-lock support | Look left/right and up/down |
 | Click or tap a highlighted oddity in third person | Discover one of six secrets |
 | Full-screen button | Request browser full-screen for the world panel |
 
-First person is a camera attached at Pip's eye height, with a crosshair and drag-to-look. It intentionally does not capture the mouse with pointer lock.
+First person places the camera at Pip's eye height and displays a crosshair. Desktop browsers use pointer lock after a click; touch and browsers without pointer-lock support keep drag-to-look as a fallback.
 
 ## Progress and saving
 
@@ -86,14 +110,14 @@ Cloudflare D1 stores:
 
 - Total sessions, minutes, details, XP, level, current streak, longest streak, and discoveries
 - A 365-day activity yearbook and recent session history
-- Independent `{ sessions, minutes, details }` totals for `meadow`, `alpine`, `autumn`, `coastal`, and `moonlit`
+- Independent `{ sessions, minutes, details }` totals for `meadow`, `alpine`, `autumn`, `coastal`, `moonlit`, `coral`, `volcanic`, `desert`, `marsh`, and `crystal`
 - Hashed login sessions keyed to Google's stable subject identifier
 
-The `/api/progress` dashboard response always zero-fills all five biome records. A completed session sends its selected `biome`; older clients that omit it remain compatible and are recorded as `meadow`. The focus-session insert, overall player update, and per-biome upsert are submitted together in one transactional D1 batch.
+The `/api/progress` dashboard response always zero-fills all ten district records. A completed session sends its selected `biome`; older clients that omit it remain compatible and are recorded as `meadow`. The focus-session insert, overall player update, and per-district upsert are submitted together in one transactional D1 batch.
 
 ### Guests
 
-The timer, atlas, previews, first-person exploration, and per-biome chapters work without signing in. Guest biome totals are saved in that browser's `localStorage`. Guest state does not sync across browsers or devices, and clearing site data removes it.
+The timer, atlas, previews, first-person exploration, and per-district chapters work without signing in. Guest district totals are saved in that browser's `localStorage`. Guest state does not sync across browsers or devices, and clearing site data removes it.
 
 ## Local development
 
@@ -220,16 +244,17 @@ npm run deploy              # build and deploy to Cloudflare Workers
 
 ## Honest current limitations
 
-- The atlas is finite by design. It is not an infinite Minecraft-style voxel world, and users cannot dig, place arbitrary blocks, or permanently rearrange terrain.
-- One hero house per biome is currently enterable and two storeys tall. Satellite cottages, the station, lighthouse, observatory, greenhouse, library landmark, and other district structures are exterior set pieces rather than complete enterable buildings.
+- The continent is finite by design. It is not an infinite Minecraft-style voxel world, and users cannot dig, place arbitrary blocks, or permanently rearrange terrain.
+- Only the shared Atlas Hearth Guildhall is currently enterable and two storeys tall. District cottages, shell homes, stilt houses, research pods, the station, lighthouse, observatory, greenhouse, tree library, forge, archive, and other structures are exterior set pieces rather than complete interiors.
 - Interior collision uses hand-authored axis-aligned boxes and stair-zone floor tracking, not a general physics engine. There is no jumping, crouching, door interaction, object pickup, or furniture interaction.
-- First person uses drag-to-look rather than pointer lock. Secrets are clicked in third person, not with the first-person crosshair.
-- The five maps share a common town grammar and renderer. Their palettes, terrain modes, civic-house identities, signature districts, weather, and ecology differ, but they are not five unrelated AAA game levels.
+- Desktop first person uses browser pointer lock after the user clicks the world. Pointer lock can be unavailable or restricted by a browser or embedding context; touch and unsupported browsers fall back to drag-to-look. Secrets are clicked in third person, not with the first-person crosshair.
+- The minimap and full atlas show authored district locations and saved progress, not Pip's live position or a turn-by-turn navigation route.
+- All ten districts share one renderer and continuous terrain system. Their height rules, materials, palettes, landmark kits, atmosphere, and ecology regions differ, but they are not ten unrelated AAA game levels.
 - The visual style is procedural, low-poly storybook 3D. It is intentionally detailed at miniature scale, not photorealistic.
-- Seeds vary deterministic terrain and placements, but custom seeds are not separate save slots and are not currently persisted as independent worlds.
-- The twelve-chapter cap applies to visual construction progress. Account totals continue beyond twelve sessions per biome.
+- Seeds vary deterministic terrain and placements across the whole continent, but custom seeds are not separate save slots and are not currently persisted as independent worlds.
+- The twelve-chapter cap applies independently to each district's visual construction progress. Account totals continue beyond twelve sessions in a district.
 - Signed-in progress depends on D1 and correctly configured Google OAuth. Guest progress is local to one browser and is not a substitute for account sync.
 - WebGL and a reasonably modern GPU/browser are required. Dense ecology, shadows, weather particles, and antialiasing are capped on smaller screens, but low-end devices may still need the **Quiet** density setting.
 - There are no NPC schedules, dialogue systems, multiplayer, combat, economy simulation, or freeform town editor yet.
 
-These boundaries are intentional for the current version: they keep every visible construction component deterministic, smooth, inspectable, and deployable as a normal website while leaving clear room for additional enterable buildings and deeper world simulation later.
+These boundaries are intentional for the current version: they keep every visible construction component deterministic, smooth, inspectable, and deployable as a normal website while leaving clear room for additional interiors and deeper world simulation later.

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createNoise2D } from 'simplex-noise';
 
-import type { WorldConfig } from './world-config';
+import { BIOME_ATLAS, BIOME_BY_ID, type BiomeId, type WorldConfig } from './world-config';
 
 type InfiniteWorldProps = {
   builtCount: number;
@@ -14,6 +14,7 @@ type InfiniteWorldProps = {
   foundSecrets: string[];
   onSecret: (secretId: string) => void;
   progress: number;
+  progressByBiome: Record<BiomeId, number>;
   running: boolean;
   seed: string;
 };
@@ -31,6 +32,7 @@ type Palette = {
 };
 
 type EcoDatum = {
+  biome: BiomeId;
   id: string;
   revealAt: number;
   rotation: number;
@@ -55,6 +57,7 @@ type ChunkRecord = {
 type BuildPiece = {
   basePosition: THREE.Vector3;
   baseScale: THREE.Vector3;
+  biome: BiomeId | null;
   focus: THREE.Vector3;
   object: THREE.Object3D;
   progress: number;
@@ -72,6 +75,7 @@ type PipRig = {
 };
 
 type BoxCollider = {
+  biome: BiomeId | null;
   maxX: number;
   maxY: number;
   maxZ: number;
@@ -93,7 +97,7 @@ type HouseInterior = {
 
 const CHUNK_SIZE = 14;
 const CHUNK_SEGMENTS = 18;
-const FIXED_CHUNK_RADIUS = 3;
+const FIXED_CHUNK_RADIUS = 5;
 const MAP_HALF_EXTENT = CHUNK_SIZE * (FIXED_CHUNK_RADIUS + 0.38);
 const MAX_TREES = 1800;
 const MAX_FLOWERS = 4200;
@@ -102,8 +106,16 @@ const TOWN_CENTER_X = 2;
 const TOWN_CENTER_Z = -0.5;
 const HERO_CENTER_X = 8.6;
 const HERO_CENTER_Z = -0.35;
-const SIGNATURE_CENTER_X = -7.2;
-const SIGNATURE_CENTER_Z = -5.7;
+const DISTRICT_SCALE_X = 1.35;
+const DISTRICT_SCALE_Z = 1.35;
+
+function districtWorldPosition(biome: BiomeId) {
+  const district = BIOME_BY_ID[biome];
+  return {
+    x: (district.mapX - 50) * DISTRICT_SCALE_X,
+    z: (district.mapY - 50) * DISTRICT_SCALE_Z,
+  };
+}
 
 const PALETTES: Record<WorldConfig['biome'], Palette> = {
   meadow: {
@@ -130,6 +142,31 @@ const PALETTES: Record<WorldConfig['biome'], Palette> = {
     bark: '#51453e', bloom: ['#e5d77c', '#b492c8', '#839fd0'], fog: '#304a57',
     foliage: ['#244c48', '#35625a', '#607f72'], grass: ['#3f6254', '#587867', '#718b76'],
     rock: '#68737a', roof: '#70444d', sky: '#1d3347', water: '#416f87',
+  },
+  coral: {
+    bark: '#7b5546', bloom: ['#ff8ca0', '#ffcb73', '#83e1d4'], fog: '#9bd9d8',
+    foliage: ['#197d72', '#29a58f', '#67cba6'], grass: ['#3eaa94', '#63c4a8', '#9ad8b5'],
+    rock: '#6d8d92', roof: '#e37a8e', sky: '#85d8dd', water: '#168eaa',
+  },
+  volcanic: {
+    bark: '#3a2927', bloom: ['#ff8a32', '#e94d27', '#ffc65a'], fog: '#533a3b',
+    foliage: ['#443d35', '#66543d', '#9a6b3c'], grass: ['#493b35', '#5b473d', '#765340'],
+    rock: '#40383a', roof: '#291f24', sky: '#8f5b55', water: '#d94a1f',
+  },
+  desert: {
+    bark: '#73513a', bloom: ['#e7ad4d', '#d76e48', '#74a986'], fog: '#ddc59d',
+    foliage: ['#4e704d', '#6f8957', '#98a564'], grass: ['#b18452', '#c69a5d', '#d8b674'],
+    rock: '#aa7d52', roof: '#a65e38', sky: '#e8c78f', water: '#3d9ca4',
+  },
+  marsh: {
+    bark: '#4d4538', bloom: ['#77e0a4', '#d9dc78', '#73c9d5'], fog: '#7ca69a',
+    foliage: ['#235746', '#34745a', '#5f9168'], grass: ['#3c6b54', '#547e61', '#75946b'],
+    rock: '#596d66', roof: '#5a6146', sky: '#7faea3', water: '#316e70',
+  },
+  crystal: {
+    bark: '#49405a', bloom: ['#bb8cff', '#6fe0ef', '#f0a6ff'], fog: '#443f72',
+    foliage: ['#334a6f', '#4d6290', '#6e78a8'], grass: ['#4a5478', '#62678b', '#7d78a2'],
+    rock: '#6d6d91', roof: '#55437d', sky: '#2a315e', water: '#4b5fa4',
   },
 };
 
@@ -174,19 +211,23 @@ function smoothstep(edge0: number, edge1: number, value: number) {
   return amount * amount * (3 - 2 * amount);
 }
 
-export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progress, running, seed }: InfiniteWorldProps) {
+export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progress, progressByBiome, running, seed }: InfiniteWorldProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const progressRef = useRef(progress);
+  const progressByBiomeRef = useRef(progressByBiome);
   const runningRef = useRef(running);
   const completedRef = useRef(completed);
   const onSecretRef = useRef(onSecret);
   const viewModeRef = useRef<'first' | 'third'>('third');
   const [hoveredSecret, setHoveredSecret] = useState<string | null>(null);
   const [location, setLocation] = useState('Town green · ground level');
+  const [mouseCaptured, setMouseCaptured] = useState(false);
+  const [mouseLookFallback, setMouseLookFallback] = useState(false);
   const [travelled, setTravelled] = useState(0);
   const [viewMode, setViewMode] = useState<'first' | 'third'>('third');
 
   useEffect(() => { progressRef.current = progress; }, [progress]);
+  useEffect(() => { progressByBiomeRef.current = progressByBiome; }, [progressByBiome]);
   useEffect(() => { runningRef.current = running; }, [running]);
   useEffect(() => { completedRef.current = completed; }, [completed]);
   useEffect(() => { onSecretRef.current = onSecret; }, [onSecret]);
@@ -200,10 +241,76 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     const mobile = window.innerWidth < 760;
     const palette = PALETTES[config.biome];
     const light = LIGHTING[config.time];
-    const rootSeed = `${seed}|${config.biome}|${config.landform}|${config.settlement}`;
+    const rootSeed = `${seed}|continent-v3|${config.density}|${config.size}`;
     const noise = createNoise2D(seededRandom(`${rootSeed}|terrain`));
     const detailNoise = createNoise2D(seededRandom(`${rootSeed}|detail`));
     const moistureNoise = createNoise2D(seededRandom(`${rootSeed}|moisture`));
+
+    const districts = BIOME_ATLAS.map((definition) => ({
+      ...definition,
+      ...districtWorldPosition(definition.id),
+    }));
+    const selectedDistrict = districtWorldPosition(config.biome);
+
+    function nearestDistricts(x: number, z: number) {
+      const boundaryWarpX = detailNoise(x * 0.018 + 91, z * 0.018 - 63) * 5.5;
+      const boundaryWarpZ = detailNoise(x * 0.018 - 27, z * 0.018 + 39) * 5.5;
+      return districts
+        .map((district) => ({ district, distance: Math.hypot(x + boundaryWarpX - district.x, z + boundaryWarpZ - district.z) }))
+        .sort((left, right) => left.distance - right.distance);
+    }
+
+    function terrainBiomeAt(x: number, z: number) {
+      return nearestDistricts(x, z)[0].district.id;
+    }
+
+    function districtLevel(biome: BiomeId) {
+      if (biome === 'alpine') return 1.8;
+      if (biome === 'volcanic') return 1.46;
+      if (biome === 'crystal') return 1.35;
+      if (biome === 'coastal') return 0.62;
+      if (biome === 'coral') return 0.34;
+      if (biome === 'marsh') return 0.48;
+      if (biome === 'desert') return 0.88;
+      return 1.02;
+    }
+
+    function rawBiomeHeight(biome: BiomeId, x: number, z: number, octave: number, ridge: number) {
+      const center = districtWorldPosition(biome);
+      const localX = x - center.x;
+      const localZ = z - center.z;
+      const localDistance = Math.hypot(localX, localZ);
+      if (biome === 'alpine') return 1.55 + octave * 1.05 + Math.pow(ridge, 3.15) * 3.9;
+      if (biome === 'volcanic') {
+        const craterRim = Math.exp(-Math.pow(localDistance - 12, 2) / 14) * 3.8;
+        const craterBowl = Math.exp(-(localDistance ** 2) / 24) * 1.25;
+        return 1.05 + octave * 0.72 + craterRim - craterBowl;
+      }
+      if (biome === 'crystal') {
+        const crystallineRidges = Math.pow(Math.max(0, ridge - 0.32), 2.2) * 5.2;
+        return 1.22 + octave * 0.68 + crystallineRidges;
+      }
+      if (biome === 'desert') {
+        const dunes = Math.sin((localX + localZ) * 0.23 + noise(x * 0.04, z * 0.04) * 2.4) * 0.34;
+        return 0.82 + octave * 0.38 + dunes;
+      }
+      if (biome === 'marsh') {
+        const channels = Math.exp(-Math.pow(localX - Math.sin(localZ * 0.2) * 3.2, 2) / 7.5);
+        return 0.52 + octave * 0.28 - channels * 0.48;
+      }
+      if (biome === 'coral') {
+        const reefShelves = detailNoise(x * 0.075 + 21, z * 0.075 - 18);
+        return 0.12 + Math.max(0, reefShelves + 0.23) * 0.82 + octave * 0.17;
+      }
+      if (biome === 'coastal') {
+        const islandChain = noise(x * 0.032 + 101, z * 0.032 - 83) * 0.72 + 0.36;
+        return 0.27 + Math.max(0, islandChain) * 1.22 + octave * 0.28;
+      }
+      if (biome === 'autumn') return 0.95 + octave * 0.7 + Math.max(0, ridge - 0.58) * 1.1;
+      if (biome === 'moonlit') return 1.12 + octave * 0.72 + Math.pow(ridge, 3.3) * 2.1;
+      const river = Math.exp(-Math.pow(localX - Math.sin(localZ * 0.13) * 3.8, 2) / 8.5);
+      return 1.04 + octave * 0.62 - river * 0.86;
+    }
 
     function heightAt(x: number, z: number) {
       const warpX = noise(x * 0.011 + 41, z * 0.011 - 17) * 10;
@@ -215,27 +322,23 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         + noise(px * 0.108 - 7, pz * 0.108 + 11) * 0.23
         + noise(px * 0.22 + 3, pz * 0.22 - 5) * 0.08;
       const ridge = 1 - Math.abs(noise(px * 0.018 - 13, pz * 0.018 + 23));
-      const river = Math.exp(-Math.pow(x - Math.sin(z * 0.038) * 7.5, 2) / 9.5);
-      let rawHeight: number;
-      if (config.landform === 'highlands') rawHeight = 1.25 + octave * 1.15 + Math.pow(ridge, 3.2) * 4.6;
-      else if (config.landform === 'archipelago') {
-        const islands = noise(px * 0.018 + 73, pz * 0.018 - 61) + detailNoise(px * 0.04, pz * 0.04) * 0.32;
-        rawHeight = -0.2 + Math.max(0, islands + 0.2) * 3.2 + octave * 0.34;
-      } else if (config.landform === 'riverlands') rawHeight = 1.05 + octave * 0.78 - river * 1.34;
-      else {
-        const islandChain = noise(px * 0.012 + 101, pz * 0.012 - 83) * 0.72 + 0.35;
-        rawHeight = 0.35 + Math.max(0, islandChain) * 1.45 + octave * 0.62;
-      }
+      const nearest = nearestDistricts(x, z).slice(0, 3);
+      const weights = nearest.map(({ distance }) => 1 / Math.pow(distance + 3.5, 1.72));
+      const totalWeight = weights.reduce((total, value) => total + value, 0);
+      let rawHeight = nearest.reduce((total, { district }, index) => (
+        total + rawBiomeHeight(district.id, px, pz, octave, ridge) * weights[index]
+      ), 0) / totalWeight;
       const townDistance = Math.hypot(x - TOWN_CENTER_X, z - TOWN_CENTER_Z);
       const townBlend = 1 - smoothstep(9.5, 15.5, townDistance);
-      const townLevel = config.biome === 'alpine' ? 1.42 : config.biome === 'coastal' ? 0.72 : 1.05;
-      const townFlattened = THREE.MathUtils.lerp(rawHeight, townLevel, townBlend * 0.92);
-      const signatureDistance = Math.hypot(x - SIGNATURE_CENTER_X, z - SIGNATURE_CENTER_Z);
-      const signatureBlend = 1 - smoothstep(6.8, 11.8, signatureDistance);
-      const flattened = THREE.MathUtils.lerp(townFlattened, townLevel, signatureBlend * 0.96);
+      rawHeight = THREE.MathUtils.lerp(rawHeight, 1.02, townBlend * 0.9);
+      for (const district of districts) {
+        const signatureDistance = Math.hypot(x - district.x, z - district.z);
+        const signatureBlend = 1 - smoothstep(6.6, 10.8, signatureDistance);
+        rawHeight = THREE.MathUtils.lerp(rawHeight, districtLevel(district.id), signatureBlend * 0.94);
+      }
       const edgeDistance = Math.max(Math.abs(x), Math.abs(z));
       const edgeDrop = smoothstep(MAP_HALF_EXTENT - 7, MAP_HALF_EXTENT, edgeDistance);
-      return THREE.MathUtils.lerp(flattened, config.biome === 'alpine' ? 0.1 : -0.42, edgeDrop);
+      return THREE.MathUtils.lerp(rawHeight, -0.48, edgeDrop);
     }
 
     function slopeAt(x: number, z: number) {
@@ -248,7 +351,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     function reservedBuildSite(x: number, z: number) {
       const inTownGreen = Math.hypot(x - TOWN_CENTER_X, z - TOWN_CENTER_Z) < 15.5;
       const inHeroHouse = Math.abs(x - HERO_CENTER_X) < 4.4 && Math.abs(z - HERO_CENTER_Z) < 3.9;
-      const inSignatureDistrict = Math.hypot(x - SIGNATURE_CENTER_X, z - SIGNATURE_CENTER_Z) < 8.2;
+      const inSignatureDistrict = districts.some((district) => Math.hypot(x - district.x, z - district.z) < 8.2);
       return inTownGreen || inHeroHouse || inSignatureDistrict;
     }
 
@@ -257,7 +360,11 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     scene.fog = new THREE.FogExp2(palette.fog, config.time === 'night' ? 0.0115 : 0.0085);
 
     const camera = new THREE.PerspectiveCamera(config.camera === 'explore' ? 49 : 40, 1, 0.1, 260);
-    camera.position.set(config.camera === 'explore' ? 13 : 17, config.camera === 'explore' ? 9 : 15, config.camera === 'explore' ? 17 : 21);
+    camera.position.set(
+      selectedDistrict.x + (config.camera === 'explore' ? 13 : 17),
+      config.camera === 'explore' ? 9 : 15,
+      selectedDistrict.z + (config.camera === 'explore' ? 17 : 21),
+    );
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.5 : 1.8));
@@ -267,7 +374,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.setAttribute('role', 'img');
-    renderer.domElement.setAttribute('aria-label', `A finite, explorable ${config.biome} atlas map with a growing detailed town. Use W A S D or arrow keys to walk Pip, drag to orbit, and scroll to zoom.`);
+    renderer.domElement.setAttribute('aria-label', `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Use W A S D or arrow keys to walk Pip. In third person, drag to orbit and scroll to zoom. In first person, click the world to capture the mouse and press Escape to release it.`);
     renderer.domElement.style.touchAction = 'none';
     mount.insertBefore(renderer.domElement, mount.firstChild);
 
@@ -279,7 +386,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     controls.maxDistance = config.camera === 'explore' ? 42 : 62;
     controls.minPolarAngle = Math.PI * 0.15;
     controls.maxPolarAngle = Math.PI * 0.48;
-    controls.target.set(0, 1.1, 0);
+    controls.target.set(selectedDistrict.x, districtLevel(config.biome) + 1.1, selectedDistrict.z);
 
     scene.add(new THREE.HemisphereLight(light.hemi, light.ground, light.intensity));
     const sun = new THREE.DirectionalLight(light.sun, light.sunIntensity);
@@ -295,32 +402,46 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     sun.shadow.bias = -0.0002;
     scene.add(sun, sun.target);
 
-    const materials = {
-      bark: new THREE.MeshStandardMaterial({ color: palette.bark, roughness: 0.94 }),
-      bloom: new THREE.MeshStandardMaterial({ color: palette.bloom[0], roughness: 0.78 }),
-      cream: new THREE.MeshStandardMaterial({ color: '#f0e6c9', roughness: 0.91 }),
-      copper: new THREE.MeshStandardMaterial({ color: '#9c623c', metalness: 0.42, roughness: 0.55 }),
-      crystal: new THREE.MeshStandardMaterial({ color: '#b7a7ef', emissive: '#725bd0', emissiveIntensity: 0.72, roughness: 0.24 }),
-      darkWood: new THREE.MeshStandardMaterial({ color: '#4d392d', roughness: 0.93 }),
-      foliage: new THREE.MeshStandardMaterial({ color: palette.foliage[1], roughness: 0.96 }),
-      foliageDark: new THREE.MeshStandardMaterial({ color: palette.foliage[0], roughness: 0.97 }),
-      glass: new THREE.MeshPhysicalMaterial({ color: '#bfe4dc', transparent: true, opacity: 0.38, roughness: 0.12, metalness: 0.02, clearcoat: 0.65, side: THREE.DoubleSide }),
-      gold: new THREE.MeshStandardMaterial({ color: '#f0c45d', emissive: '#c88727', emissiveIntensity: 0.42, roughness: 0.68 }),
-      green: new THREE.MeshStandardMaterial({ color: '#436f43', roughness: 0.94 }),
-      iron: new THREE.MeshStandardMaterial({ color: '#4c5552', metalness: 0.42, roughness: 0.58 }),
-      pumpkin: new THREE.MeshStandardMaterial({ color: '#c96d2d', roughness: 0.86 }),
-      red: new THREE.MeshStandardMaterial({ color: palette.roof, roughness: 0.88 }),
-      rock: new THREE.MeshStandardMaterial({ color: palette.rock, roughness: 1 }),
-      sand: new THREE.MeshStandardMaterial({ color: '#cfbd89', roughness: 1 }),
-      slate: new THREE.MeshStandardMaterial({ color: '#4d5d60', roughness: 0.92 }),
-      snow: new THREE.MeshStandardMaterial({ color: '#eef3ef', roughness: 0.94 }),
-      skin: new THREE.MeshStandardMaterial({ color: '#8b5a43', roughness: 0.91 }),
-      soil: new THREE.MeshStandardMaterial({ color: '#5a4735', roughness: 1 }),
-      white: new THREE.MeshStandardMaterial({ color: '#f8f1dc', roughness: 0.88 }),
-      teal: new THREE.MeshStandardMaterial({ color: '#397d79', roughness: 0.86 }),
-      violet: new THREE.MeshStandardMaterial({ color: '#4d426c', roughness: 0.86 }),
-      window: new THREE.MeshStandardMaterial({ color: '#91c9d8', emissive: '#62a3b3', emissiveIntensity: 0.28, roughness: 0.28 }),
-    };
+    function createMaterialKit(biomePalette: Palette) {
+      return {
+        bark: new THREE.MeshStandardMaterial({ color: biomePalette.bark, roughness: 0.94 }),
+        bloom: new THREE.MeshStandardMaterial({ color: biomePalette.bloom[0], roughness: 0.78 }),
+        cream: new THREE.MeshStandardMaterial({ color: '#f0e6c9', roughness: 0.91 }),
+        copper: new THREE.MeshStandardMaterial({ color: '#9c623c', metalness: 0.42, roughness: 0.55 }),
+        crystal: new THREE.MeshStandardMaterial({ color: '#b7a7ef', emissive: '#725bd0', emissiveIntensity: 0.72, roughness: 0.24 }),
+        darkWood: new THREE.MeshStandardMaterial({ color: '#4d392d', roughness: 0.93 }),
+        foliage: new THREE.MeshStandardMaterial({ color: biomePalette.foliage[1], roughness: 0.96 }),
+        foliageDark: new THREE.MeshStandardMaterial({ color: biomePalette.foliage[0], roughness: 0.97 }),
+        glass: new THREE.MeshPhysicalMaterial({ color: '#bfe4dc', transparent: true, opacity: 0.38, roughness: 0.12, metalness: 0.02, clearcoat: 0.65, side: THREE.DoubleSide }),
+        gold: new THREE.MeshStandardMaterial({ color: '#f0c45d', emissive: '#c88727', emissiveIntensity: 0.42, roughness: 0.68 }),
+        green: new THREE.MeshStandardMaterial({ color: '#436f43', roughness: 0.94 }),
+        iron: new THREE.MeshStandardMaterial({ color: '#4c5552', metalness: 0.42, roughness: 0.58 }),
+        lava: new THREE.MeshStandardMaterial({ color: '#ff5b1f', emissive: '#ff2d00', emissiveIntensity: 2.2, roughness: 0.38 }),
+        pearl: new THREE.MeshPhysicalMaterial({ color: '#f6e8dd', iridescence: 0.62, iridescenceIOR: 1.28, roughness: 0.22 }),
+        pumpkin: new THREE.MeshStandardMaterial({ color: '#c96d2d', roughness: 0.86 }),
+        red: new THREE.MeshStandardMaterial({ color: biomePalette.roof, roughness: 0.88 }),
+        rock: new THREE.MeshStandardMaterial({ color: biomePalette.rock, roughness: 1 }),
+        sand: new THREE.MeshStandardMaterial({ color: '#cfbd89', roughness: 1 }),
+        slate: new THREE.MeshStandardMaterial({ color: '#4d5d60', roughness: 0.92 }),
+        snow: new THREE.MeshStandardMaterial({ color: '#eef3ef', roughness: 0.94 }),
+        skin: new THREE.MeshStandardMaterial({ color: '#8b5a43', roughness: 0.91 }),
+        soil: new THREE.MeshStandardMaterial({ color: '#5a4735', roughness: 1 }),
+        white: new THREE.MeshStandardMaterial({ color: '#f8f1dc', roughness: 0.88 }),
+        teal: new THREE.MeshStandardMaterial({ color: biomePalette.water, roughness: 0.86 }),
+        violet: new THREE.MeshStandardMaterial({ color: '#4d426c', roughness: 0.86 }),
+        window: new THREE.MeshStandardMaterial({ color: '#91c9d8', emissive: '#62a3b3', emissiveIntensity: 0.28, roughness: 0.28 }),
+      };
+    }
+    type MaterialKit = ReturnType<typeof createMaterialKit>;
+    const materialKits = Object.fromEntries(
+      BIOME_ATLAS.map(({ id }) => [id, createMaterialKit(PALETTES[id])]),
+    ) as Record<BiomeId, MaterialKit>;
+    const materials = materialKits.meadow;
+    const terrainColorSets = Object.fromEntries(BIOME_ATLAS.map(({ id }) => [id, {
+      a: new THREE.Color(PALETTES[id].grass[0]),
+      b: new THREE.Color(PALETTES[id].grass[1]),
+      c: new THREE.Color(PALETTES[id].grass[2]),
+    }])) as Record<BiomeId, { a: THREE.Color; b: THREE.Color; c: THREE.Color }>;
 
     function mesh(geometry: THREE.BufferGeometry, material: THREE.Material, position: [number, number, number], castShadow = true) {
       const object = new THREE.Mesh(geometry, material);
@@ -331,7 +452,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     }
 
     const waterMaterial = new THREE.MeshPhysicalMaterial({
-      color: palette.water, transparent: true, opacity: config.time === 'night' ? 0.62 : 0.72,
+      color: '#2f91a5', transparent: true, opacity: config.time === 'night' ? 0.62 : 0.72,
       roughness: 0.2, metalness: 0.04, clearcoat: 0.35,
     });
     const water = mesh(new THREE.PlaneGeometry(190, 190), waterMaterial, [0, 0, 0], false);
@@ -373,11 +494,11 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
       const normals = new Float32Array(positions.count * 3);
       const colors = new Float32Array(positions.count * 3);
-      const greenA = new THREE.Color(palette.grass[0]);
-      const greenB = new THREE.Color(palette.grass[1]);
-      const greenC = new THREE.Color(palette.grass[2]);
       const snow = new THREE.Color('#e7ebe4');
       const sand = new THREE.Color('#c6b77e');
+      const lavaStone = new THREE.Color('#3a2b2b');
+      const reefSand = new THREE.Color('#d8c89b');
+      const crystalStone = new THREE.Color('#655d91');
       const color = new THREE.Color();
       const normal = new THREE.Vector3();
       const sample = 0.24;
@@ -395,9 +516,13 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         normals[index * 3 + 1] = normal.y;
         normals[index * 3 + 2] = normal.z;
         const moisture = moistureNoise(worldX * 0.045 + 30, worldZ * 0.045 - 50) * 0.5 + 0.5;
-        if (height < 0.14) color.copy(sand);
-        else if (config.biome === 'alpine' && height > 4.3) color.copy(snow);
-        else color.copy(moisture > 0.62 ? greenA : moisture < 0.31 ? greenC : greenB);
+        const terrainBiome = terrainBiomeAt(worldX, worldZ);
+        const terrainColors = terrainColorSets[terrainBiome];
+        if (height < 0.14) color.copy(terrainBiome === 'coral' ? reefSand : sand);
+        else if (terrainBiome === 'alpine' && height > 3.9) color.copy(snow);
+        else if (terrainBiome === 'volcanic') color.copy(lavaStone).lerp(terrainColors.b, moisture * 0.18);
+        else if (terrainBiome === 'crystal' && height > 2.6) color.copy(crystalStone).lerp(terrainColors.c, 0.24);
+        else color.copy(moisture > 0.62 ? terrainColors.a : moisture < 0.31 ? terrainColors.c : terrainColors.b);
         color.offsetHSL(hash01(rootSeed, 'terrain-color', Math.round(worldX * 4), Math.round(worldZ * 4)) * 0.018 - 0.009, 0, (moisture - 0.5) * 0.05);
         colors[index * 3] = color.r;
         colors[index * 3 + 1] = color.g;
@@ -432,9 +557,17 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           const x = cx * CHUNK_SIZE + (hash01(rootSeed, key, 'tree-x', slot) - 0.5) * (CHUNK_SIZE - 1.1);
           const z = cz * CHUNK_SIZE + (hash01(rootSeed, key, 'tree-z', slot) - 0.5) * (CHUNK_SIZE - 1.1);
           const y = heightAt(x, z);
+          const treeBiome = terrainBiomeAt(x, z);
+          const treeChance = treeBiome === 'coral' ? 0.04
+            : treeBiome === 'desert' ? 0.08
+              : treeBiome === 'volcanic' ? 0.16
+                : treeBiome === 'crystal' ? 0.3
+                  : treeBiome === 'coastal' ? 0.58
+                    : 1;
+          if (hash01(rootSeed, key, 'tree-biome-chance', slot) > treeChance) continue;
           if (y < 0.18 || slopeAt(x, z) > 0.86 || reservedBuildSite(x, z)) continue;
           trees.push({
-            id: `${key}:tree:${slot}`, revealAt: 0.035 + hash01(rootSeed, key, 'tree-reveal', slot) * 0.92,
+            biome: treeBiome, id: `${key}:tree:${slot}`, revealAt: 0.035 + hash01(rootSeed, key, 'tree-reveal', slot) * 0.92,
             rotation: hash01(rootSeed, key, 'tree-rotation', slot) * Math.PI * 2,
             scale: 0.74 + hash01(rootSeed, key, 'tree-scale', slot) * 0.62, x, y, z,
           });
@@ -443,9 +576,16 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           const x = cx * CHUNK_SIZE + (hash01(rootSeed, key, 'flower-x', slot) - 0.5) * (CHUNK_SIZE - 0.6);
           const z = cz * CHUNK_SIZE + (hash01(rootSeed, key, 'flower-z', slot) - 0.5) * (CHUNK_SIZE - 0.6);
           const y = heightAt(x, z);
+          const flowerBiome = terrainBiomeAt(x, z);
+          const flowerChance = flowerBiome === 'volcanic' ? 0.08
+            : flowerBiome === 'desert' ? 0.16
+              : flowerBiome === 'coral' ? 0.28
+                : flowerBiome === 'crystal' ? 0.46
+                  : 1;
+          if (hash01(rootSeed, key, 'flower-biome-chance', slot) > flowerChance) continue;
           if (y < 0.12 || slopeAt(x, z) > 0.48 || reservedBuildSite(x, z)) continue;
           flowers.push({
-            id: `${key}:flower:${slot}`, revealAt: 0.06 + hash01(rootSeed, key, 'flower-reveal', slot) * 0.91,
+            biome: flowerBiome, id: `${key}:flower:${slot}`, revealAt: 0.06 + hash01(rootSeed, key, 'flower-reveal', slot) * 0.91,
             rotation: hash01(rootSeed, key, 'flower-rotation', slot) * Math.PI * 2,
             scale: 0.72 + hash01(rootSeed, key, 'flower-scale', slot) * 0.55, x, y, z,
           });
@@ -456,7 +596,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           const y = heightAt(x, z);
           if (y < 0.08 || slopeAt(x, z) > 1.1 || reservedBuildSite(x, z)) continue;
           rocks.push({
-            id: `${key}:rock:${slot}`, revealAt: 0.04 + hash01(rootSeed, key, 'rock-reveal', slot) * 0.92,
+            biome: terrainBiomeAt(x, z), id: `${key}:rock:${slot}`, revealAt: 0.04 + hash01(rootSeed, key, 'rock-reveal', slot) * 0.92,
             rotation: hash01(rootSeed, key, 'rock-rotation', slot) * Math.PI * 2,
             scale: 0.55 + hash01(rootSeed, key, 'rock-scale', slot) * 1.15, x, y, z,
           });
@@ -484,26 +624,43 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       rockMesh.count = activeRocks.length;
       stemMesh.count = activeFlowers.length;
       bloomMesh.count = activeFlowers.length;
-      const bloomColors = palette.bloom.map((value) => new THREE.Color(value));
-      activeFlowers.forEach((datum, index) => bloomMesh.setColorAt(index, bloomColors[Math.floor(hash01(rootSeed, datum.id, 'color') * bloomColors.length) % bloomColors.length]));
-      if (bloomMesh.instanceColor) bloomMesh.instanceColor.needsUpdate = true;
+      activeTrees.forEach((datum, index) => {
+        const biomePalette = PALETTES[datum.biome];
+        trunkMesh.setColorAt(index, new THREE.Color(biomePalette.bark));
+        crownLowerMesh.setColorAt(index, new THREE.Color(biomePalette.foliage[0]));
+        crownUpperMesh.setColorAt(index, new THREE.Color(biomePalette.foliage[1]));
+      });
+      activeRocks.forEach((datum, index) => rockMesh.setColorAt(index, new THREE.Color(PALETTES[datum.biome].rock)));
+      activeFlowers.forEach((datum, index) => {
+        const biomePalette = PALETTES[datum.biome];
+        const bloomColors = biomePalette.bloom;
+        stemMesh.setColorAt(index, new THREE.Color(biomePalette.foliage[1]));
+        bloomMesh.setColorAt(index, new THREE.Color(bloomColors[Math.floor(hash01(rootSeed, datum.id, 'color') * bloomColors.length) % bloomColors.length]));
+      });
+      for (const object of [trunkMesh, crownLowerMesh, crownUpperMesh, rockMesh, stemMesh, bloomMesh]) {
+        if (object.instanceColor) object.instanceColor.needsUpdate = true;
+      }
       ecologyDirty = false;
     }
 
     const buildPieces: BuildPiece[] = [];
     const clickables: THREE.Object3D[] = [];
     const colliders: BoxCollider[] = [];
-    const moving = { signature: null as THREE.Group | null, windmill: null as THREE.Group | null, train: null as THREE.Group | null };
+    const moving = {
+      signatures: [] as Array<{ biome: BiomeId; object: THREE.Group; revealAt: number }>,
+      windmill: null as THREE.Group | null,
+      train: null as THREE.Group | null,
+    };
     let heroHouse: HouseInterior | null = null;
 
-    function addPiece(object: THREE.Object3D, revealAt: number, focus?: THREE.Vector3) {
+    function addPiece(object: THREE.Object3D, revealAt: number, focus?: THREE.Vector3, biome: BiomeId | null = null) {
       scene.add(object);
       const baseScale = object.scale.clone();
       const basePosition = object.position.clone();
       object.scale.setScalar(0.001);
       object.position.y -= 0.22;
       buildPieces.push({
-        basePosition, baseScale, focus: focus?.clone() ?? basePosition.clone(), object, progress: completedRef.current ? 1 : 0, revealAt,
+        basePosition, baseScale, biome, focus: focus?.clone() ?? basePosition.clone(), object, progress: completedRef.current ? 1 : 0, revealAt,
       });
       return object;
     }
@@ -521,8 +678,9 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       return Math.max(0.08, heightAt(x, z));
     }
 
-    function addCollider(centerX: number, centerY: number, centerZ: number, width: number, height: number, depth: number, revealAt: number) {
+    function addCollider(centerX: number, centerY: number, centerZ: number, width: number, height: number, depth: number, revealAt: number, biome: BiomeId | null = null) {
       colliders.push({
+        biome,
         maxX: centerX + width / 2,
         maxY: centerY + height / 2,
         maxZ: centerZ + depth / 2,
@@ -732,26 +890,23 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         addPiece(barrelMesh, 0.85 + barrel * 0.008, focus);
       }
 
-      heroHouse = { baseY, centerX, centerZ, depth, name: {
-        meadow: 'Hearth & Hedgerow Hall', alpine: 'Cloudstep Expedition Lodge', autumn: 'Copperleaf Library',
-        coastal: 'Tideglass Harbor House', moonlit: 'Starfall Astronomers’ House',
-      }[config.biome], roofs, width };
+      heroHouse = { baseY, centerX, centerZ, depth, name: 'Atlas Hearth Guildhall', roofs, width };
     }
 
     buildHeroHouse();
 
-    function buildBiomeSignature() {
-      // Keep the authored civic landmark in the default camera's far-town silhouette.
-      // It replaces the meadow's mill district in the other four maps instead of
-      // hiding off-axis behind a shared set piece.
-      const centerX = SIGNATURE_CENTER_X;
-      const centerZ = SIGNATURE_CENTER_Z;
+    function buildBiomeSignature(biome: BiomeId) {
+      const { x: centerX, z: centerZ } = districtWorldPosition(biome);
       const baseY = landmarkGround(centerX, centerZ);
       const focus = new THREE.Vector3(centerX, baseY, centerZ);
-      const add = (object: THREE.Object3D, revealAt: number) => addPiece(object, revealAt, focus);
+      const materials = materialKits[biome];
+      const add = (object: THREE.Object3D, revealAt: number) => addPiece(object, revealAt, focus, biome);
+      const collider = (x: number, y: number, z: number, width: number, height: number, depth: number, revealAt: number) => (
+        addCollider(x, y, z, width, height, depth, revealAt, biome)
+      );
 
-      if (config.biome === 'meadow') {
-        addCollider(centerX, baseY + 1.45, centerZ, 4.55, 2.9, 2.85, 0.18);
+      if (biome === 'meadow') {
+        collider(centerX, baseY + 1.45, centerZ, 4.55, 2.9, 2.85, 0.18);
         // A working glasshouse, seed beds and apiary make Mosswick a garden town.
         for (let index = 0; index < 18; index += 1) {
           const onLong = index < 10;
@@ -798,8 +953,8 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           const angle = pot / 12 * Math.PI * 2;
           add(mesh(new THREE.CylinderGeometry(0.13, 0.18, 0.28, 8), materials.red, [centerX + Math.cos(angle) * 3.25, baseY + 0.27, centerZ + Math.sin(angle) * 2.35]), 0.78 + pot * 0.008);
         }
-      } else if (config.biome === 'alpine') {
-        addCollider(centerX, baseY + 2.7, centerZ, 4.45, 5.4, 4.45, 0.3);
+      } else if (biome === 'alpine') {
+        collider(centerX, baseY + 2.7, centerZ, 4.45, 5.4, 4.45, 0.3);
         // A switchback path climbs to an observatory, weather station and steaming spring.
         for (let index = 0; index < 34; index += 1) {
           const t = index / 33;
@@ -808,7 +963,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           const y = landmarkGround(x, z);
           const slab = mesh(new THREE.BoxGeometry(0.62, 0.13, 0.5), materials.rock, [x, y + 0.08, z]);
           slab.rotation.y = Math.sin(t * Math.PI * 4) * 0.38;
-          addPiece(slab, 0.07 + index * 0.006, focus);
+          add(slab, 0.07 + index * 0.006);
         }
         for (let tier = 0; tier < 4; tier += 1) {
           add(mesh(new THREE.CylinderGeometry(2.15 - tier * 0.16, 2.34 - tier * 0.14, 0.62, 14), materials.rock, [centerX, baseY + 0.34 + tier * 0.58, centerZ]), 0.3 + tier * 0.026);
@@ -831,7 +986,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         barrel.rotation.x = -0.72;
         telescope.add(barrel, mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 12), materials.iron, [0, 1.44, -0.95]));
         add(telescope, 0.61);
-        moving.signature = telescope;
+        moving.signatures.push({ biome, object: telescope, revealAt: 0.61 });
         const spring = mesh(new THREE.CircleGeometry(1.6, 36), waterMaterial.clone(), [centerX - 5.2, baseY + 0.18, centerZ - 0.8], false);
         spring.rotation.x = -Math.PI / 2;
         add(spring, 0.68);
@@ -843,8 +998,8 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           const x = centerX - 4.4 + pole * 1.45;
           add(mesh(new THREE.CylinderGeometry(0.035, 0.05, 1.75, 7), pole % 2 ? materials.red : materials.white, [x, landmarkGround(x, centerZ - 3.4) + 0.88, centerZ - 3.4]), 0.84 + pole * 0.012);
         }
-      } else if (config.biome === 'autumn') {
-        addCollider(centerX, baseY + 2.8, centerZ, 3.25, 5.6, 3.25, 0.18);
+      } else if (biome === 'autumn') {
+        collider(centerX, baseY + 2.8, centerZ, 3.25, 5.6, 3.25, 0.18);
         // Copperleaf Library grows from a hollow ancient tree, surrounded by harvest stalls.
         for (let rootIndex = 0; rootIndex < 12; rootIndex += 1) {
           const angle = rootIndex / 12 * Math.PI * 2;
@@ -886,8 +1041,8 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           body.scale.y = 0.75;
           add(body, 0.82 + pumpkin * 0.006);
         }
-      } else if (config.biome === 'coastal') {
-        addCollider(centerX, baseY + 3.65, centerZ, 2.65, 7.3, 2.65, 0.31);
+      } else if (biome === 'coastal') {
+        collider(centerX, baseY + 3.65, centerZ, 2.65, 7.3, 2.65, 0.31);
         // The harbor is assembled plank by plank, then the lighthouse begins to shine.
         for (let plank = 0; plank < 30; plank += 1) {
           const z = centerZ - 5.2 + plank * 0.35;
@@ -914,7 +1069,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         beam.rotation.x = Math.PI / 2;
         beacon.add(beam);
         add(beacon, 0.71);
-        moving.signature = beacon;
+        moving.signatures.push({ biome, object: beacon, revealAt: 0.71 });
         add(mesh(new THREE.ConeGeometry(1.18, 0.92, 14), materials.teal, [centerX, baseY + 7.3, centerZ]), 0.735);
         const boat = new THREE.Group();
         boat.position.set(centerX - 4.65, baseY + 0.55, centerZ - 2.2);
@@ -929,8 +1084,8 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         boat.add(sail);
         add(boat, 0.79);
         for (let buoy = 0; buoy < 10; buoy += 1) add(mesh(new THREE.SphereGeometry(0.16, 8, 6), buoy % 2 ? materials.red : materials.white, [centerX - 2.8 + buoy * 0.55, baseY + 0.38, centerZ - 3.8 + Math.sin(buoy) * 0.32]), 0.86 + buoy * 0.009);
-      } else {
-        addCollider(centerX, baseY + 0.42, centerZ, 3.45, 0.84, 3.45, 0.26);
+      } else if (biome === 'moonlit') {
+        collider(centerX, baseY + 0.42, centerZ, 3.45, 0.84, 3.45, 0.26);
         // Starfall's moonwell, crystal garden and armillary give the night map its own silhouette.
         for (let star = 0; star < 30; star += 1) {
           const angle = star / 30 * Math.PI * 2;
@@ -975,7 +1130,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         armillary.add(ringA, ringB, ringC, mesh(new THREE.SphereGeometry(0.24, 12, 10), materials.crystal, [0, 0, 0]));
         armillary.add(mesh(new THREE.CylinderGeometry(0.09, 0.15, 2.35, 8), materials.slate, [0, -1.75, 0]));
         add(armillary, 0.77);
-        moving.signature = armillary;
+        moving.signatures.push({ biome, object: armillary, revealAt: 0.77 });
         for (let mushroom = 0; mushroom < 18; mushroom += 1) {
           const angle = mushroom / 18 * Math.PI * 2;
           const radius = 5.1 + (mushroom % 3) * 0.45;
@@ -984,10 +1139,287 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           add(mesh(new THREE.CylinderGeometry(0.04, 0.07, 0.42, 7), materials.white, [x, baseY + 0.24, z]), 0.84 + mushroom * 0.007);
           add(mesh(new THREE.SphereGeometry(0.2, 9, 6, 0, Math.PI * 2, 0, Math.PI / 2), materials.crystal, [x, baseY + 0.48, z]), 0.845 + mushroom * 0.007);
         }
+      } else if (biome === 'coral') {
+        // Pearlwake begins as a glass-bottom pier, then grows living coral, shell homes and a manta ferry.
+        const lagoon = mesh(new THREE.CircleGeometry(5.7, 48), new THREE.MeshPhysicalMaterial({
+          color: '#21a7bd', transparent: true, opacity: 0.76, roughness: 0.16, clearcoat: 0.72,
+        }), [centerX, baseY + 0.025, centerZ], false);
+        lagoon.rotation.x = -Math.PI / 2;
+        add(lagoon, 0.035);
+        for (let plank = 0; plank < 36; plank += 1) {
+          const t = plank / 35;
+          const x = centerX - 6.5 + t * 12.5;
+          const z = centerZ + Math.sin(t * Math.PI * 2.2) * 0.72;
+          const glassBottom = mesh(new THREE.BoxGeometry(0.3, 0.08, 1.28), plank % 4 === 0 ? materials.glass : materials.bark, [x, baseY + 0.46, z]);
+          glassBottom.rotation.y = Math.cos(t * Math.PI * 2.2) * 0.09;
+          add(glassBottom, 0.055 + plank * 0.0045);
+          if (plank % 4 === 0) add(mesh(new THREE.CylinderGeometry(0.05, 0.08, 1.25, 7), materials.darkWood, [x, baseY - 0.08, z]), 0.06 + plank * 0.0045);
+        }
+        collider(centerX, baseY + 1.15, centerZ - 2.25, 3.8, 2.3, 3.8, 0.28);
+        for (let rib = 0; rib < 14; rib += 1) {
+          const angle = rib / 14 * Math.PI * 2;
+          const shellRib = mesh(new THREE.TorusGeometry(1.78, 0.055, 7, 24, Math.PI), rib % 2 ? materials.pearl : materials.iron, [centerX, baseY + 1.08, centerZ - 2.25]);
+          shellRib.rotation.y = angle;
+          shellRib.rotation.z = Math.PI / 2;
+          add(shellRib, 0.25 + rib * 0.009);
+        }
+        const observatory = mesh(new THREE.SphereGeometry(1.74, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), materials.glass, [centerX, baseY + 0.38, centerZ - 2.25], false);
+        add(observatory, 0.39);
+        for (let cluster = 0; cluster < 24; cluster += 1) {
+          const angle = cluster / 24 * Math.PI * 2;
+          const radius = 2.5 + (cluster % 5) * 0.72;
+          const x = centerX + Math.cos(angle) * radius;
+          const z = centerZ + Math.sin(angle) * radius;
+          const branches = 2 + cluster % 4;
+          for (let branch = 0; branch < branches; branch += 1) {
+            const coral = mesh(new THREE.CylinderGeometry(0.04 + branch * 0.012, 0.1, 0.42 + branch * 0.16, 6), branch % 3 === 0 ? materials.gold : branch % 2 ? materials.red : materials.teal, [x + (branch - 1) * 0.12, baseY + 0.26 + branch * 0.08, z]);
+            coral.rotation.z = (branch - 1.5) * 0.2;
+            add(coral, 0.43 + cluster * 0.012 + branch * 0.002);
+          }
+        }
+        for (let kelp = 0; kelp < 28; kelp += 1) {
+          const angle = kelp / 28 * Math.PI * 2 + 0.17;
+          const radius = 4.4 + (kelp % 4) * 0.55;
+          const blade = mesh(new THREE.CylinderGeometry(0.025, 0.07, 0.75 + (kelp % 3) * 0.23, 6), materials.foliage, [centerX + Math.cos(angle) * radius, baseY + 0.3, centerZ + Math.sin(angle) * radius]);
+          blade.rotation.z = Math.sin(kelp) * 0.2;
+          add(blade, 0.59 + kelp * 0.008);
+        }
+        for (let house = 0; house < 5; house += 1) {
+          const angle = house / 5 * Math.PI * 2 + 0.35;
+          const x = centerX + Math.cos(angle) * 5.1;
+          const z = centerZ + Math.sin(angle) * 4.0;
+          add(mesh(new THREE.SphereGeometry(0.72, 14, 9), materials.pearl, [x, baseY + 0.7, z]), 0.72 + house * 0.024);
+          const doorway = mesh(new THREE.BoxGeometry(0.3, 0.58, 0.08), materials.darkWood, [x, baseY + 0.48, z + 0.7]);
+          doorway.rotation.y = -angle;
+          add(doorway, 0.735 + house * 0.024);
+          add(mesh(new THREE.ConeGeometry(0.86, 0.62, 12), house % 2 ? materials.red : materials.teal, [x, baseY + 1.5, z]), 0.746 + house * 0.024);
+        }
+        const manta = new THREE.Group();
+        manta.position.set(centerX + 1.8, baseY + 1.55, centerZ + 4.2);
+        const leftWing = mesh(new THREE.ConeGeometry(1.15, 2.1, 3), materials.teal, [-0.9, 0, 0]);
+        const rightWing = mesh(new THREE.ConeGeometry(1.15, 2.1, 3), materials.teal, [0.9, 0, 0]);
+        leftWing.rotation.z = Math.PI / 2;
+        rightWing.rotation.z = -Math.PI / 2;
+        manta.add(leftWing, rightWing, mesh(new THREE.SphereGeometry(0.42, 12, 8), materials.pearl, [0, 0, 0]));
+        manta.add(mesh(new THREE.CylinderGeometry(0.035, 0.12, 2.4, 7), materials.teal, [0, 0, -1.2]));
+        add(manta, 0.9);
+        moving.signatures.push({ biome, object: manta, revealAt: 0.9 });
+      } else if (biome === 'volcanic') {
+        // Emberforge is assembled from basalt courses around visible molten canals and a working central forge.
+        for (let ring = 0; ring < 4; ring += 1) {
+          for (let block = 0; block < 20 - ring * 2; block += 1) {
+            const count = 20 - ring * 2;
+            const angle = block / count * Math.PI * 2;
+            const radius = 5.5 - ring * 1.12;
+            const stone = mesh(new THREE.BoxGeometry(0.82, 0.38, 0.62), ring === 3 ? materials.iron : materials.rock, [centerX + Math.cos(angle) * radius, baseY + 0.2 + ring * 0.38, centerZ + Math.sin(angle) * radius]);
+            stone.rotation.y = -angle;
+            add(stone, 0.045 + ring * 0.1 + block * 0.004);
+          }
+        }
+        const lavaRing = mesh(new THREE.TorusGeometry(4.25, 0.34, 8, 48), materials.lava, [centerX, baseY + 0.22, centerZ], false);
+        lavaRing.rotation.x = Math.PI / 2;
+        add(lavaRing, 0.19);
+        for (let canal = 0; canal < 6; canal += 1) {
+          const angle = canal / 6 * Math.PI * 2;
+          const channel = mesh(new THREE.BoxGeometry(0.42, 0.12, 5.2), materials.lava, [centerX + Math.sin(angle) * 2.2, baseY + 0.18, centerZ + Math.cos(angle) * 2.2], false);
+          channel.rotation.y = angle;
+          add(channel, 0.24 + canal * 0.012);
+        }
+        collider(centerX, baseY + 2.3, centerZ, 3.7, 4.6, 3.7, 0.38);
+        for (let tier = 0; tier < 5; tier += 1) {
+          add(mesh(new THREE.CylinderGeometry(1.25 - tier * 0.09, 1.58 - tier * 0.08, 0.72, 12), tier % 2 ? materials.slate : materials.rock, [centerX, baseY + 0.42 + tier * 0.67, centerZ]), 0.34 + tier * 0.04);
+        }
+        for (let arch = 0; arch < 8; arch += 1) {
+          const angle = arch / 8 * Math.PI * 2;
+          const x = centerX + Math.cos(angle) * 2.9;
+          const z = centerZ + Math.sin(angle) * 2.9;
+          add(mesh(new THREE.CylinderGeometry(0.12, 0.18, 2.1, 7), materials.iron, [x, baseY + 1.15, z]), 0.53 + arch * 0.012);
+          const lintel = mesh(new THREE.BoxGeometry(1.3, 0.18, 0.32), materials.rock, [x, baseY + 2.25, z]);
+          lintel.rotation.y = -angle;
+          add(lintel, 0.54 + arch * 0.012);
+        }
+        const forgeCore = new THREE.Group();
+        forgeCore.position.set(centerX, baseY + 4.1, centerZ);
+        forgeCore.add(mesh(new THREE.SphereGeometry(0.48, 14, 10), materials.lava, [0, 0, 0], false));
+        for (let ring = 0; ring < 3; ring += 1) {
+          const orbit = mesh(new THREE.TorusGeometry(0.72 + ring * 0.27, 0.055, 7, 28), materials.copper, [0, 0, 0]);
+          orbit.rotation.set(ring * 0.72, ring * 0.54, ring * 0.31);
+          forgeCore.add(orbit);
+        }
+        add(forgeCore, 0.68);
+        moving.signatures.push({ biome, object: forgeCore, revealAt: 0.68 });
+        for (let tool = 0; tool < 18; tool += 1) {
+          const angle = tool / 18 * Math.PI * 2;
+          const x = centerX + Math.cos(angle) * 6.4;
+          const z = centerZ + Math.sin(angle) * 6.4;
+          add(mesh(new THREE.CylinderGeometry(0.035, 0.06, 1.25, 6), materials.iron, [x, baseY + 0.7, z]), 0.73 + tool * 0.009);
+          add(mesh(new THREE.BoxGeometry(0.34, 0.18, 0.2), tool % 3 ? materials.copper : materials.rock, [x, baseY + 1.34, z]), 0.735 + tool * 0.009);
+        }
+        for (let shard = 0; shard < 16; shard += 1) {
+          const angle = shard / 16 * Math.PI * 2;
+          add(mesh(new THREE.ConeGeometry(0.22 + shard % 3 * 0.07, 1.1 + shard % 4 * 0.38, 5), materials.slate, [centerX + Math.cos(angle) * 7.2, baseY + 0.58, centerZ + Math.sin(angle) * 7.2]), 0.87 + shard * 0.006);
+        }
+      } else if (biome === 'desert') {
+        // The Mirage Archive emerges from excavated ruins, shaded courtyards, wind towers and a working sundial.
+        for (let tile = 0; tile < 42; tile += 1) {
+          const row = Math.floor(tile / 7);
+          const column = tile % 7;
+          const slab = mesh(new THREE.BoxGeometry(0.86, 0.12, 0.76), tile % 5 === 0 ? materials.rock : materials.sand, [centerX - 2.75 + column * 0.92, baseY + 0.08, centerZ - 2.05 + row * 0.82]);
+          slab.rotation.y = (hash01(rootSeed, biome, 'court', tile) - 0.5) * 0.08;
+          add(slab, 0.04 + tile * 0.0045);
+        }
+        collider(centerX, baseY + 1.7, centerZ, 4.2, 3.4, 3.4, 0.24);
+        for (let tier = 0; tier < 4; tier += 1) {
+          add(mesh(new THREE.BoxGeometry(4.2 - tier * 0.62, 0.68, 3.4 - tier * 0.5), tier % 2 ? materials.cream : materials.sand, [centerX, baseY + 0.38 + tier * 0.64, centerZ]), 0.23 + tier * 0.045);
+        }
+        for (let alcove = 0; alcove < 10; alcove += 1) {
+          const angle = alcove / 10 * Math.PI * 2;
+          const x = centerX + Math.cos(angle) * 2.08;
+          const z = centerZ + Math.sin(angle) * 1.68;
+          const niche = mesh(new THREE.BoxGeometry(0.4, 0.78, 0.08), materials.darkWood, [x, baseY + 1.12, z]);
+          niche.rotation.y = -angle;
+          add(niche, 0.38 + alcove * 0.008);
+        }
+        for (let tower = 0; tower < 4; tower += 1) {
+          const angle = tower / 4 * Math.PI * 2 + Math.PI / 4;
+          const x = centerX + Math.cos(angle) * 4.25;
+          const z = centerZ + Math.sin(angle) * 4.25;
+          for (let tier = 0; tier < 5; tier += 1) add(mesh(new THREE.BoxGeometry(0.82 - tier * 0.045, 0.72, 0.82 - tier * 0.045), materials.sand, [x, baseY + 0.4 + tier * 0.68, z]), 0.46 + tower * 0.05 + tier * 0.007);
+          for (let slit = 0; slit < 4; slit += 1) {
+            const vane = mesh(new THREE.BoxGeometry(0.06, 0.74, 0.52), materials.teal, [x, baseY + 3.65, z]);
+            vane.rotation.y = slit * Math.PI / 2;
+            add(vane, 0.5 + tower * 0.05 + slit * 0.004);
+          }
+        }
+        for (let ray = 0; ray < 24; ray += 1) {
+          const angle = ray / 24 * Math.PI * 2;
+          const length = ray % 3 === 0 ? 6.8 : 5.9;
+          const marker = mesh(new THREE.BoxGeometry(0.1, 0.07, length), ray % 3 === 0 ? materials.gold : materials.copper, [centerX + Math.sin(angle) * length / 2, baseY + 0.18, centerZ + Math.cos(angle) * length / 2]);
+          marker.rotation.y = angle;
+          add(marker, 0.67 + ray * 0.006);
+        }
+        const gnomon = mesh(new THREE.ConeGeometry(0.34, 5.2, 4), materials.iron, [centerX, baseY + 2.66, centerZ]);
+        gnomon.rotation.z = -0.38;
+        add(gnomon, 0.79);
+        const oasisMaterial = new THREE.MeshPhysicalMaterial({ color: '#3ba2a4', transparent: true, opacity: 0.82, roughness: 0.18 });
+        const oasis = mesh(new THREE.CircleGeometry(2.1, 36), oasisMaterial, [centerX - 5.3, baseY + 0.13, centerZ + 3.6], false);
+        oasis.rotation.x = -Math.PI / 2;
+        add(oasis, 0.81);
+        for (let palm = 0; palm < 9; palm += 1) {
+          const angle = palm / 9 * Math.PI * 2;
+          const x = centerX - 5.3 + Math.cos(angle) * 2.5;
+          const z = centerZ + 3.6 + Math.sin(angle) * 2.1;
+          add(mesh(new THREE.CylinderGeometry(0.08, 0.15, 2.45, 8), materials.bark, [x, baseY + 1.25, z]), 0.83 + palm * 0.012);
+          for (let frond = 0; frond < 6; frond += 1) {
+            const leaf = mesh(new THREE.ConeGeometry(0.16, 1.3, 5), materials.foliage, [x + Math.cos(frond / 6 * Math.PI * 2) * 0.48, baseY + 2.63, z + Math.sin(frond / 6 * Math.PI * 2) * 0.48]);
+            leaf.rotation.z = Math.PI / 2.6;
+            leaf.rotation.y = -frond / 6 * Math.PI * 2;
+            add(leaf, 0.84 + palm * 0.012 + frond * 0.001);
+          }
+        }
+      } else if (biome === 'marsh') {
+        // Glowfen is built pile by pile above the water, with boardwalks, lily gardens and a root-woven chapel.
+        for (let plank = 0; plank < 52; plank += 1) {
+          const t = plank / 51;
+          const angle = t * Math.PI * 1.55 - 0.72;
+          const radius = 2.4 + t * 5.2;
+          const x = centerX + Math.cos(angle) * radius;
+          const z = centerZ + Math.sin(angle) * radius;
+          const board = mesh(new THREE.BoxGeometry(0.92, 0.1, 0.28), plank % 7 === 0 ? materials.teal : materials.bark, [x, baseY + 0.52, z]);
+          board.rotation.y = -angle + Math.PI / 2;
+          add(board, 0.035 + plank * 0.0052);
+          if (plank % 3 === 0) add(mesh(new THREE.CylinderGeometry(0.045, 0.08, 1.35, 6), materials.darkWood, [x, baseY - 0.08, z]), 0.04 + plank * 0.0052);
+        }
+        for (let pool = 0; pool < 5; pool += 1) {
+          const angle = pool / 5 * Math.PI * 2 + 0.25;
+          const poolMesh = mesh(new THREE.CircleGeometry(1.05 + pool * 0.13, 30), new THREE.MeshStandardMaterial({ color: pool % 2 ? '#42a98a' : '#337d82', emissive: '#2c856e', emissiveIntensity: 0.42, transparent: true, opacity: 0.78 }), [centerX + Math.cos(angle) * 4.5, baseY + 0.08, centerZ + Math.sin(angle) * 4.0], false);
+          poolMesh.rotation.x = -Math.PI / 2;
+          add(poolMesh, 0.31 + pool * 0.02);
+        }
+        for (let pad = 0; pad < 34; pad += 1) {
+          const angle = pad / 34 * Math.PI * 2;
+          const radius = 2.8 + (pad % 6) * 0.75;
+          const lily = mesh(new THREE.CircleGeometry(0.22 + pad % 4 * 0.06, 12), pad % 5 === 0 ? materials.bloom : materials.foliage, [centerX + Math.cos(angle) * radius, baseY + 0.16, centerZ + Math.sin(angle) * radius], false);
+          lily.rotation.x = -Math.PI / 2;
+          add(lily, 0.37 + pad * 0.008);
+        }
+        for (let house = 0; house < 6; house += 1) {
+          const angle = house / 6 * Math.PI * 2 + 0.52;
+          const x = centerX + Math.cos(angle) * 4.3;
+          const z = centerZ + Math.sin(angle) * 3.7;
+          for (const dx of [-0.62, 0.62]) for (const dz of [-0.48, 0.48]) add(mesh(new THREE.CylinderGeometry(0.055, 0.09, 2.0, 6), materials.darkWood, [x + dx, baseY + 0.58, z + dz]), 0.51 + house * 0.038 + (dx + dz + 2) * 0.002);
+          add(mesh(new THREE.BoxGeometry(1.65, 0.16, 1.34), materials.bark, [x, baseY + 1.52, z]), 0.54 + house * 0.038);
+          add(mesh(new THREE.BoxGeometry(1.48, 1.08, 1.18), house % 2 ? materials.cream : materials.teal, [x, baseY + 2.12, z]), 0.55 + house * 0.038);
+          add(mesh(new THREE.ConeGeometry(1.12, 0.82, 8), materials.foliageDark, [x, baseY + 3.06, z]), 0.565 + house * 0.038);
+        }
+        collider(centerX, baseY + 2.25, centerZ, 3.35, 4.5, 3.35, 0.62);
+        for (let root = 0; root < 18; root += 1) {
+          const angle = root / 18 * Math.PI * 2;
+          const archRoot = mesh(new THREE.CylinderGeometry(0.11, 0.24, 3.4, 7), materials.bark, [centerX + Math.cos(angle) * 1.5, baseY + 1.64, centerZ + Math.sin(angle) * 1.5]);
+          archRoot.rotation.z = 0.55;
+          archRoot.rotation.y = -angle;
+          add(archRoot, 0.62 + root * 0.012);
+        }
+        add(mesh(new THREE.ConeGeometry(2.25, 1.2, 14), materials.foliageDark, [centerX, baseY + 4.15, centerZ]), 0.79);
+        for (let lantern = 0; lantern < 24; lantern += 1) {
+          const angle = lantern / 24 * Math.PI * 2;
+          const radius = 2.15 + lantern % 3 * 1.25;
+          add(mesh(new THREE.SphereGeometry(0.09 + lantern % 2 * 0.035, 8, 6), lantern % 3 ? materials.gold : materials.crystal, [centerX + Math.cos(angle) * radius, baseY + 1.2 + (lantern % 5) * 0.34, centerZ + Math.sin(angle) * radius], false), 0.81 + lantern * 0.007);
+        }
+      } else if (biome === 'crystal') {
+        // Prismfall grows from an impact garden into modular labs, levitating sculptures and a responsive signal spire.
+        for (let shard = 0; shard < 48; shard += 1) {
+          const angle = shard / 48 * Math.PI * 2 + hash01(rootSeed, biome, 'shard-angle', shard) * 0.1;
+          const radius = 2.6 + (shard % 8) * 0.73;
+          const height = 0.75 + hash01(rootSeed, biome, 'shard-height', shard) * 2.7;
+          const crystal = mesh(new THREE.ConeGeometry(0.14 + height * 0.045, height, 5), shard % 4 === 0 ? materials.pearl : materials.crystal, [centerX + Math.cos(angle) * radius, baseY + height / 2, centerZ + Math.sin(angle) * radius]);
+          crystal.rotation.z = (hash01(rootSeed, biome, 'shard-lean', shard) - 0.5) * 0.34;
+          add(crystal, 0.035 + shard * 0.008);
+        }
+        for (let pod = 0; pod < 7; pod += 1) {
+          const angle = pod / 7 * Math.PI * 2 + 0.3;
+          const x = centerX + Math.cos(angle) * 4.45;
+          const z = centerZ + Math.sin(angle) * 3.75;
+          add(mesh(new THREE.CylinderGeometry(0.95, 1.08, 0.32, 10), materials.iron, [x, baseY + 0.23, z]), 0.42 + pod * 0.032);
+          add(mesh(new THREE.CylinderGeometry(0.82, 0.94, 1.2, 10), pod % 2 ? materials.white : materials.violet, [x, baseY + 0.98, z]), 0.43 + pod * 0.032);
+          add(mesh(new THREE.SphereGeometry(0.86, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), materials.glass, [x, baseY + 1.6, z], false), 0.445 + pod * 0.032);
+          const airlock = mesh(new THREE.BoxGeometry(0.42, 0.7, 0.08), materials.teal, [x, baseY + 0.78, z + 0.9]);
+          airlock.rotation.y = -angle;
+          add(airlock, 0.452 + pod * 0.032);
+        }
+        for (let bridge = 0; bridge < 28; bridge += 1) {
+          const angle = bridge / 28 * Math.PI * 2;
+          const radius = 2.05;
+          const plate = mesh(new THREE.BoxGeometry(0.48, 0.1, 0.82), bridge % 4 === 0 ? materials.glass : materials.iron, [centerX + Math.cos(angle) * radius, baseY + 0.44, centerZ + Math.sin(angle) * radius]);
+          plate.rotation.y = -angle;
+          add(plate, 0.58 + bridge * 0.006);
+        }
+        collider(centerX, baseY + 3.4, centerZ, 2.15, 6.8, 2.15, 0.62);
+        for (let tier = 0; tier < 7; tier += 1) {
+          add(mesh(new THREE.CylinderGeometry(0.48 - tier * 0.035, 0.7 - tier * 0.04, 0.82, 8), tier % 2 ? materials.iron : materials.violet, [centerX, baseY + 0.46 + tier * 0.76, centerZ]), 0.61 + tier * 0.032);
+          const ring = mesh(new THREE.TorusGeometry(0.84 - tier * 0.04, 0.045, 7, 24), tier % 2 ? materials.crystal : materials.copper, [centerX, baseY + 0.88 + tier * 0.76, centerZ]);
+          ring.rotation.x = Math.PI / 2;
+          add(ring, 0.622 + tier * 0.032);
+        }
+        const signal = new THREE.Group();
+        signal.position.set(centerX, baseY + 6.05, centerZ);
+        signal.add(mesh(new THREE.SphereGeometry(0.32, 12, 9), materials.crystal, [0, 0, 0], false));
+        for (let orbit = 0; orbit < 3; orbit += 1) {
+          const ring = mesh(new THREE.TorusGeometry(0.65 + orbit * 0.23, 0.04, 7, 28), orbit === 1 ? materials.pearl : materials.copper, [0, 0, 0]);
+          ring.rotation.set(orbit * 0.68, orbit * 0.52, orbit * 0.3);
+          signal.add(ring);
+        }
+        add(signal, 0.84);
+        moving.signatures.push({ biome, object: signal, revealAt: 0.84 });
+        for (let orb = 0; orb < 18; orb += 1) {
+          const angle = orb / 18 * Math.PI * 2;
+          const radius = 2.9 + orb % 4 * 0.72;
+          add(mesh(new THREE.SphereGeometry(0.12 + orb % 3 * 0.045, 10, 8), orb % 3 ? materials.crystal : materials.pearl, [centerX + Math.cos(angle) * radius, baseY + 1.5 + Math.sin(orb * 1.7) * 0.75, centerZ + Math.sin(angle) * radius], false), 0.86 + orb * 0.007);
+        }
       }
     }
 
-    buildBiomeSignature();
+    BIOME_ATLAS.forEach(({ id }) => buildBiomeSignature(id));
 
     const cottageX = 2.8;
     const cottageZ = -2.4;
@@ -1067,17 +1499,19 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       addPiece(lantern, 0.61 + index * 0.014);
     }
 
-    // Mosswick alone keeps an additional mill-and-rail utility district. The
-    // other maps reserve those meshes and draw calls for their authored landmark.
-    if (config.biome === 'meadow') {
+    // Mosswick's mill-and-rail quarter remains on the connected continent even
+    // while the timer is growing another district.
+    {
       const windX = -1.5;
       const windZ = -8.8;
       const windY = landmarkGround(windX, windZ);
-      addCollider(windX, windY + 1.55, windZ, 1.55, 3.1, 1.55, 0.72);
+      const meadowFocus = new THREE.Vector3(districtWorldPosition('meadow').x, districtLevel('meadow'), districtWorldPosition('meadow').z);
+      const addMeadowPiece = (object: THREE.Object3D, revealAt: number) => addPiece(object, revealAt, meadowFocus, 'meadow');
+      addCollider(windX, windY + 1.55, windZ, 1.55, 3.1, 1.55, 0.72, 'meadow');
       for (let index = 0; index < 3; index += 1) {
-        addPiece(mesh(new THREE.CylinderGeometry(0.58 - index * 0.08, 0.79 - index * 0.08, 0.92, 10), materials.white, [windX, windY + 0.46 + index * 0.9, windZ]), 0.72 + index * 0.016);
+        addMeadowPiece(mesh(new THREE.CylinderGeometry(0.58 - index * 0.08, 0.79 - index * 0.08, 0.92, 10), materials.white, [windX, windY + 0.46 + index * 0.9, windZ]), 0.72 + index * 0.016);
       }
-      addPiece(mesh(new THREE.ConeGeometry(0.88, 0.78, 9), materials.red, [windX, windY + 3.08, windZ]), 0.775);
+      addMeadowPiece(mesh(new THREE.ConeGeometry(0.88, 0.78, 9), materials.red, [windX, windY + 3.08, windZ]), 0.775);
       const blades = new THREE.Group();
       blades.position.set(windX, windY + 2.33, windZ + 0.75);
       for (let index = 0; index < 4; index += 1) {
@@ -1087,20 +1521,20 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       }
       const hub = mesh(new THREE.SphereGeometry(0.2, 10, 8), materials.gold, [0, 0, 0]);
       blades.add(hub);
-      addPiece(blades, 0.81);
+      addMeadowPiece(blades, 0.81);
       markSecret(hub, 'windmill');
       moving.windmill = blades;
 
       const pond = mesh(new THREE.CircleGeometry(1.35, 32), waterMaterial.clone(), [-5.6, 0.09, 4.2], false);
       pond.rotation.x = -Math.PI / 2;
-      addPiece(pond, 0.54);
-      const frog = addPiece(mesh(new THREE.SphereGeometry(0.14, 9, 7), materials.green, [-4.95, 0.25, 4.05]), 0.57);
+      addMeadowPiece(pond, 0.54);
+      const frog = addMeadowPiece(mesh(new THREE.SphereGeometry(0.14, 9, 7), materials.green, [-4.95, 0.25, 4.05]), 0.57);
       markSecret(frog, 'pond');
       for (let reedIndex = 0; reedIndex < 18; reedIndex += 1) {
         const angle = reedIndex / 18 * Math.PI * 2 + hash01(rootSeed, 'reed-angle', reedIndex) * 0.2;
         const radius = 1.05 + hash01(rootSeed, 'reed-radius', reedIndex) * 0.32;
         const reedHeight = 0.38 + hash01(rootSeed, 'reed-height', reedIndex) * 0.34;
-        addPiece(mesh(new THREE.CylinderGeometry(0.014, 0.022, reedHeight, 5), materials.green, [
+        addMeadowPiece(mesh(new THREE.CylinderGeometry(0.014, 0.022, reedHeight, 5), materials.green, [
           -5.6 + Math.cos(angle) * radius, 0.1 + reedHeight / 2, 4.2 + Math.sin(angle) * radius,
         ], false), 0.545 + reedIndex * 0.003);
       }
@@ -1108,9 +1542,9 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       for (let index = 0; index < 28; index += 1) {
         const x = -8.2 + index * 0.61;
         const railY = landmarkGround(x, 6.2);
-        addPiece(mesh(new THREE.BoxGeometry(0.12, 0.08, 1.02), materials.darkWood, [x, railY + 0.1, 6.2]), 0.79 + index * 0.002);
+        addMeadowPiece(mesh(new THREE.BoxGeometry(0.12, 0.08, 1.02), materials.darkWood, [x, railY + 0.1, 6.2]), 0.79 + index * 0.002);
         for (const offset of [-0.36, 0.36]) {
-          const rail = addPiece(mesh(new THREE.BoxGeometry(0.64, 0.08, 0.07), materials.iron, [x, railY + 0.16, 6.2 + offset]), 0.83 + index * 0.0018 + (offset > 0 ? 0.0008 : 0));
+          const rail = addMeadowPiece(mesh(new THREE.BoxGeometry(0.64, 0.08, 0.07), materials.iron, [x, railY + 0.16, 6.2 + offset]), 0.83 + index * 0.0018 + (offset > 0 ? 0.0008 : 0));
           rail.castShadow = false;
         }
       }
@@ -1121,20 +1555,20 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       boiler.rotation.z = Math.PI / 2;
       train.add(boiler);
       train.add(mesh(new THREE.CylinderGeometry(0.09, 0.14, 0.46, 8), materials.iron, [-0.82, 0.91, 0]));
-      addPiece(train, 0.88);
+      addMeadowPiece(train, 0.88);
       markSecret(train, 'train');
       moving.train = train;
 
       const stationX = 3.8;
       const stationZ = 5.35;
       const stationY = landmarkGround(stationX, stationZ);
-      addCollider(stationX, stationY + 0.72, stationZ, 2.35, 1.44, 1.5, 0.862);
-      addPiece(mesh(new THREE.BoxGeometry(2.35, 0.18, 1.5), materials.rock, [stationX, stationY + 0.09, stationZ]), 0.862);
-      addPiece(mesh(new THREE.BoxGeometry(2.08, 1.05, 1.28), materials.cream, [stationX, stationY + 0.68, stationZ]), 0.876);
+      addCollider(stationX, stationY + 0.72, stationZ, 2.35, 1.44, 1.5, 0.862, 'meadow');
+      addMeadowPiece(mesh(new THREE.BoxGeometry(2.35, 0.18, 1.5), materials.rock, [stationX, stationY + 0.09, stationZ]), 0.862);
+      addMeadowPiece(mesh(new THREE.BoxGeometry(2.08, 1.05, 1.28), materials.cream, [stationX, stationY + 0.68, stationZ]), 0.876);
       const stationRoof = mesh(new THREE.ConeGeometry(1.58, 0.78, 4), materials.red, [stationX, stationY + 1.57, stationZ]);
       stationRoof.rotation.y = Math.PI / 4;
-      addPiece(stationRoof, 0.892);
-      addPiece(mesh(new THREE.BoxGeometry(0.68, 0.42, 0.08), materials.gold, [stationX, stationY + 0.82, stationZ + 0.69]), 0.905);
+      addMeadowPiece(stationRoof, 0.892);
+      addMeadowPiece(mesh(new THREE.BoxGeometry(0.68, 0.42, 0.08), materials.gold, [stationX, stationY + 0.82, stationZ + 0.69]), 0.905);
     }
 
     const lookoutX = 7.4;
@@ -1167,19 +1601,20 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       const z = Math.sin(angle) * radius;
       const y = landmarkGround(x, z);
       const start = 0.48 + settlementIndex * 0.075;
-      if (config.settlement === 'hamlet') {
+      const settlementKind = (['hamlet', 'railway', 'sanctuary', 'wilds'] as const)[settlementIndex % 4];
+      if (settlementKind === 'hamlet') {
         addPiece(mesh(new THREE.BoxGeometry(1.5, 0.22, 1.28), materials.rock, [x, y + 0.11, z]), start);
         addPiece(mesh(new THREE.BoxGeometry(1.38, 1.0, 1.16), materials.cream, [x, y + 0.68, z]), start + 0.012);
         const roof = mesh(new THREE.ConeGeometry(1.08, 0.78, 4), materials.red, [x, y + 1.55, z]);
         roof.rotation.y = Math.PI / 4;
         addPiece(roof, start + 0.026);
         addPiece(mesh(new THREE.BoxGeometry(0.3, 0.52, 0.06), materials.darkWood, [x, y + 0.38, z + 0.61]), start + 0.038);
-      } else if (config.settlement === 'railway') {
+      } else if (settlementKind === 'railway') {
         addPiece(mesh(new THREE.BoxGeometry(1.72, 0.72, 0.9), materials.bark, [x, y + 0.4, z]), start);
         addPiece(mesh(new THREE.BoxGeometry(1.98, 0.12, 1.12), materials.red, [x, y + 0.81, z]), start + 0.014);
         addPiece(mesh(new THREE.CylinderGeometry(0.045, 0.06, 1.65, 7), materials.iron, [x + 1.15, y + 0.82, z]), start + 0.028);
         addPiece(mesh(new THREE.SphereGeometry(0.12, 8, 6), materials.gold, [x + 1.15, y + 1.62, z]), start + 0.04);
-      } else if (config.settlement === 'sanctuary') {
+      } else if (settlementKind === 'sanctuary') {
         for (let pillar = -1; pillar <= 1; pillar += 1) {
           addPiece(mesh(new THREE.BoxGeometry(0.26, 1.45 + (pillar === 0 ? 0.35 : 0), 0.3), materials.rock, [x + pillar * 0.72, y + 0.82 + (pillar === 0 ? 0.17 : 0), z]), start + (pillar + 1) * 0.012);
         }
@@ -1247,7 +1682,9 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     }
 
     const pip = createPip();
-    pip.root.position.set(0, landmarkGround(0, 0), 0);
+    const spawnX = selectedDistrict.x + 7.4;
+    const spawnZ = selectedDistrict.z + 5.6;
+    pip.root.position.set(spawnX, landmarkGround(spawnX, spawnZ), spawnZ);
     scene.add(pip.root);
 
     const cloudMaterial = new THREE.MeshStandardMaterial({ color: '#f3f0df', transparent: true, opacity: config.time === 'night' ? 0.18 : 0.48, roughness: 1 });
@@ -1301,12 +1738,19 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     }
 
     function toggleView() {
+      if (viewModeRef.current === 'first' && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
       setViewMode((previous) => previous === 'third' ? 'first' : 'third');
     }
 
     function keyHandler(event: KeyboardEvent, value: boolean) {
       const target = event.target as HTMLElement | null;
       if (target?.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
+      if (event.key === 'Escape' && value && !event.repeat && viewModeRef.current === 'first') {
+        event.preventDefault();
+        if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+        else setViewMode('third');
+        return;
+      }
       if (event.key.toLowerCase() === 'f' && value && !event.repeat) {
         event.preventDefault();
         toggleView();
@@ -1340,6 +1784,29 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     let firstYaw = 0;
     let firstPitch = -0.08;
     let lookPointer: [number, number] | null = null;
+    let pointerLockUnavailable = false;
+    const supportsPointerLock = typeof renderer.domElement.requestPointerLock === 'function';
+    function updateFirstPersonLook(movementX: number, movementY: number) {
+      firstYaw -= movementX * 0.00225;
+      firstPitch = THREE.MathUtils.clamp(firstPitch - movementY * 0.002, -1.05, 0.82);
+    }
+    function onPointerLockChange() {
+      const captured = document.pointerLockElement === renderer.domElement;
+      setMouseCaptured(captured);
+      if (captured) setMouseLookFallback(false);
+      renderer.domElement.style.cursor = captured ? 'none' : viewModeRef.current === 'first' ? 'crosshair' : 'grab';
+    }
+    function onPointerLockError() {
+      pointerLockUnavailable = true;
+      setMouseCaptured(false);
+      setMouseLookFallback(true);
+      lookPointer = pointerDown;
+      if (viewModeRef.current === 'first') renderer.domElement.style.cursor = 'crosshair';
+    }
+    function onLockedMouseMove(event: MouseEvent) {
+      if (viewModeRef.current !== 'first' || document.pointerLockElement !== renderer.domElement) return;
+      updateFirstPersonLook(event.movementX, event.movementY);
+    }
     function updatePointer(event: PointerEvent) {
       const bounds = renderer.domElement.getBoundingClientRect();
       pointer.x = ((event.clientX - bounds.left) / bounds.width) * 2 - 1;
@@ -1353,7 +1820,23 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     }
     function onPointerDown(event: PointerEvent) {
       pointerDown = [event.clientX, event.clientY];
-      if (viewModeRef.current === 'first') lookPointer = [event.clientX, event.clientY];
+      if (viewModeRef.current !== 'first') return;
+      setHoveredSecret(null);
+      if (event.pointerType === 'mouse' && supportsPointerLock && !pointerLockUnavailable) {
+        lookPointer = null;
+        if (document.pointerLockElement !== renderer.domElement) {
+          event.preventDefault();
+          try {
+            const lockRequest = renderer.domElement.requestPointerLock();
+            if (lockRequest && typeof lockRequest.catch === 'function') void lockRequest.catch(onPointerLockError);
+          } catch {
+            onPointerLockError();
+          }
+        }
+        return;
+      }
+      lookPointer = [event.clientX, event.clientY];
+      renderer.domElement.setPointerCapture(event.pointerId);
     }
     function onPointerUp(event: PointerEvent) {
       if (viewModeRef.current !== 'first' && pointerDown && Math.hypot(event.clientX - pointerDown[0], event.clientY - pointerDown[1]) <= 7) {
@@ -1362,13 +1845,23 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       }
       pointerDown = null;
       lookPointer = null;
+      if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
+    }
+    function onPointerCancel(event: PointerEvent) {
+      pointerDown = null;
+      lookPointer = null;
+      if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
     }
     function onPointerMove(event: PointerEvent) {
+      if (document.pointerLockElement === renderer.domElement) return;
       if (viewModeRef.current === 'first' && event.buttons && lookPointer) {
-        firstYaw -= (event.clientX - lookPointer[0]) * 0.0042;
-        firstPitch = THREE.MathUtils.clamp(firstPitch - (event.clientY - lookPointer[1]) * 0.0035, -1.05, 0.82);
+        updateFirstPersonLook((event.clientX - lookPointer[0]) * 1.85, (event.clientY - lookPointer[1]) * 1.75);
         lookPointer = [event.clientX, event.clientY];
         renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
+      if (viewModeRef.current === 'first') {
+        renderer.domElement.style.cursor = 'crosshair';
         return;
       }
       if (event.buttons) return;
@@ -1378,7 +1871,11 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
     }
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
+    document.addEventListener('mousemove', onLockedMouseMove);
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+    document.addEventListener('pointerlockerror', onPointerLockError);
 
     function queueFixedMap() {
       chunkQueue.length = 0;
@@ -1423,10 +1920,19 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       return THREE.MathUtils.clamp(progressRef.current, 0, 1);
     }
 
+    function progressForBiome(biome: BiomeId) {
+      return THREE.MathUtils.clamp(progressByBiomeRef.current[biome] ?? 0, 0, 1);
+    }
+
+    function effectiveGlobalProgress() {
+      return Math.max(effectiveProgress(), ...BIOME_ATLAS.map(({ id }) => progressForBiome(id)));
+    }
+
     function collidesAt(x: number, z: number, feetY: number, buildProgress: number) {
       const radius = 0.27;
       return colliders.some((collider) => {
-        if (buildProgress < collider.revealAt + 0.014 || feetY >= collider.maxY || feetY + 1.28 <= collider.minY) return false;
+        const colliderProgress = collider.biome ? progressForBiome(collider.biome) : buildProgress;
+        if (colliderProgress < collider.revealAt + 0.014 || feetY >= collider.maxY || feetY + 1.28 <= collider.minY) return false;
         const closestX = THREE.MathUtils.clamp(x, collider.minX, collider.maxX);
         const closestZ = THREE.MathUtils.clamp(z, collider.minZ, collider.maxZ);
         return (x - closestX) ** 2 + (z - closestZ) ** 2 < radius ** 2;
@@ -1439,14 +1945,16 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       return heightAt(x, z) >= 0.08 && !collidesAt(x, z, feetY, buildProgress);
     }
 
-    function updateInstances(buildProgress: number, delta: number) {
+    function updateInstances(delta: number) {
       const fast = reduceMotion ? 80 : 10;
       activeTrees.forEach((datum, index) => {
-        const amount = smoothstep(datum.revealAt, datum.revealAt + 0.016, buildProgress);
+        const ecologyProgress = 0.22 + progressForBiome(datum.biome) * 0.78;
+        const amount = smoothstep(datum.revealAt, datum.revealAt + 0.016, ecologyProgress);
         const trunkAmount = THREE.MathUtils.damp(Number(trunkMesh.userData[`p${index}`] ?? 0), amount, fast, delta);
         trunkMesh.userData[`p${index}`] = trunkAmount;
         const lowerAmount = smoothstep(0.2, 0.76, trunkAmount);
         const upperAmount = smoothstep(0.48, 1, trunkAmount);
+        const broadCrown = datum.biome === 'meadow' || datum.biome === 'autumn' || datum.biome === 'marsh' || datum.biome === 'coastal';
         const trunkHeight = datum.scale * 1.32;
         matrixPosition.set(datum.x, datum.y + trunkHeight * trunkAmount * 0.5, datum.z);
         matrixQuaternion.setFromAxisAngle(yAxis, datum.rotation);
@@ -1454,16 +1962,19 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         matrix.compose(matrixPosition, matrixQuaternion, matrixScale);
         trunkMesh.setMatrixAt(index, matrix);
         matrixPosition.set(datum.x, datum.y + trunkHeight * trunkAmount + 0.34 * datum.scale, datum.z);
-        matrixScale.setScalar(Math.max(0.001, datum.scale * lowerAmount));
+        const lowerScale = Math.max(0.001, datum.scale * lowerAmount);
+        matrixScale.set(lowerScale * (broadCrown ? 1.3 : 1), lowerScale * (broadCrown ? 0.68 : 1), lowerScale * (broadCrown ? 1.3 : 1));
         matrix.compose(matrixPosition, matrixQuaternion, matrixScale);
         crownLowerMesh.setMatrixAt(index, matrix);
         matrixPosition.y += 0.64 * datum.scale;
-        matrixScale.setScalar(Math.max(0.001, datum.scale * 0.86 * upperAmount));
+        const upperScale = Math.max(0.001, datum.scale * 0.86 * upperAmount);
+        matrixScale.set(upperScale * (broadCrown ? 1.14 : 1), upperScale * (broadCrown ? 0.62 : 1), upperScale * (broadCrown ? 1.14 : 1));
         matrix.compose(matrixPosition, matrixQuaternion, matrixScale);
         crownUpperMesh.setMatrixAt(index, matrix);
       });
       activeRocks.forEach((datum, index) => {
-        const amount = smoothstep(datum.revealAt, datum.revealAt + 0.012, buildProgress);
+        const ecologyProgress = 0.22 + progressForBiome(datum.biome) * 0.78;
+        const amount = smoothstep(datum.revealAt, datum.revealAt + 0.012, ecologyProgress);
         matrixPosition.set(datum.x, datum.y + 0.18 * datum.scale * amount, datum.z);
         matrixQuaternion.setFromAxisAngle(yAxis, datum.rotation);
         matrixScale.set(datum.scale, Math.max(0.001, datum.scale * amount), datum.scale * (0.75 + hash01(rootSeed, datum.id, 'shape') * 0.35));
@@ -1471,7 +1982,8 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         rockMesh.setMatrixAt(index, matrix);
       });
       activeFlowers.forEach((datum, index) => {
-        const amount = smoothstep(datum.revealAt, datum.revealAt + 0.009, buildProgress);
+        const ecologyProgress = 0.22 + progressForBiome(datum.biome) * 0.78;
+        const amount = smoothstep(datum.revealAt, datum.revealAt + 0.009, ecologyProgress);
         const stemHeight = 0.28 * datum.scale * amount;
         matrixPosition.set(datum.x, datum.y + stemHeight * 0.5, datum.z);
         matrixQuaternion.setFromAxisAngle(yAxis, datum.rotation);
@@ -1490,10 +2002,13 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       let target: THREE.Vector3 | null = null;
       let best = Number.POSITIVE_INFINITY;
       for (const piece of buildPieces) {
-        const distance = piece.revealAt >= buildProgress - 0.035 ? piece.revealAt - buildProgress : 1 + buildProgress - piece.revealAt;
+        if (piece.biome && piece.biome !== config.biome) continue;
+        const pieceProgress = piece.biome ? progressForBiome(piece.biome) : effectiveGlobalProgress();
+        const distance = piece.revealAt >= pieceProgress - 0.035 ? piece.revealAt - pieceProgress : 1 + pieceProgress - piece.revealAt;
         if (distance < best) { best = distance; target = piece.focus; }
       }
       for (const datum of activeTrees) {
+        if (datum.biome !== config.biome) continue;
         const distance = datum.revealAt >= buildProgress - 0.025 ? datum.revealAt - buildProgress : 1 + buildProgress - datum.revealAt;
         if (distance < best) { best = distance; target = new THREE.Vector3(datum.x, datum.y, datum.z); }
       }
@@ -1517,6 +2032,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       lastFrameAt = now;
       elapsed += delta;
       const buildProgress = effectiveProgress();
+      const globalBuildProgress = effectiveGlobalProgress();
 
       if (chunkQueue.length > 0 && frame % 2 === 0) {
         const next = chunkQueue.shift();
@@ -1531,14 +2047,15 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       }
 
       buildPieces.forEach((piece) => {
-        const target = smoothstep(piece.revealAt, piece.revealAt + 0.018, buildProgress);
+        const pieceBuildProgress = piece.biome ? progressForBiome(piece.biome) : globalBuildProgress;
+        const target = smoothstep(piece.revealAt, piece.revealAt + 0.018, pieceBuildProgress);
         piece.progress = THREE.MathUtils.damp(piece.progress, target, reduceMotion ? 80 : 7.5, delta);
         piece.object.visible = piece.progress > 0.002;
         piece.object.scale.copy(piece.baseScale).multiplyScalar(Math.max(0.001, piece.progress));
         piece.object.position.copy(piece.basePosition);
         piece.object.position.y -= (1 - piece.progress) * 0.22;
       });
-      updateInstances(buildProgress, delta);
+      updateInstances(delta);
 
       const hasManualInput = inputs.up || inputs.down || inputs.left || inputs.right;
       desired.set(0, 0, 0);
@@ -1572,11 +2089,11 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       pip.root.position.z = THREE.MathUtils.clamp(pip.root.position.z, -MAP_HALF_EXTENT + 1.2, MAP_HALF_EXTENT - 1.2);
       let targetFeetY = Math.max(0.04, heightAt(pip.root.position.x, pip.root.position.z));
       insideHeroHouse = false;
-      if (heroHouse && buildProgress >= 0.07) {
+      if (heroHouse && globalBuildProgress >= 0.07) {
         const localX = pip.root.position.x - heroHouse.centerX;
         const localZ = pip.root.position.z - heroHouse.centerZ;
         insideHeroHouse = Math.abs(localX) < heroHouse.width / 2 - 0.13 && Math.abs(localZ) < heroHouse.depth / 2 - 0.13;
-        const onStairs = insideHeroHouse && localX > -2.52 && localX < -1.32 && localZ > -1.42 && localZ < 1.53 && buildProgress >= 0.4;
+        const onStairs = insideHeroHouse && localX > -2.52 && localX < -1.32 && localZ > -1.42 && localZ < 1.53 && globalBuildProgress >= 0.4;
         if (onStairs) {
           const stairProgress = THREE.MathUtils.clamp((1.42 - localZ) / 2.77, 0, 1);
           targetFeetY = heroHouse.baseY + 0.52 + stairProgress * 2.04;
@@ -1629,9 +2146,11 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       clouds.position.x = Math.sin(elapsed * 0.015) * 5;
       waterMaterial.opacity = (config.time === 'night' ? 0.6 : 0.7) + Math.sin(elapsed * 0.45) * 0.025;
 
-      if (moving.windmill && buildProgress >= 0.81) moving.windmill.rotation.z -= delta * 0.62;
-      if (moving.signature && buildProgress >= 0.61) moving.signature.rotation.y += delta * (config.biome === 'coastal' ? 0.34 : 0.08);
-      if (moving.train && buildProgress >= 0.88) {
+      if (moving.windmill && progressForBiome('meadow') >= 0.81) moving.windmill.rotation.z -= delta * 0.62;
+      moving.signatures.forEach(({ biome, object, revealAt }) => {
+        if (progressForBiome(biome) >= revealAt) object.rotation.y += delta * (biome === 'coastal' || biome === 'coral' ? 0.34 : 0.08);
+      });
+      if (moving.train && progressForBiome('meadow') >= 0.88) {
         moving.train.position.x = -7 + (elapsed * 0.72 % 14);
         moving.train.position.y = landmarkGround(moving.train.position.x, 6.2) + 0.25;
       }
@@ -1642,6 +2161,7 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
           firstYaw = pip.root.rotation.y;
           firstPitch = -0.08;
         } else {
+          if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
           camera.position.set(
             pip.root.position.x - Math.sin(firstYaw) * 8.5,
             pip.root.position.y + 5.4,
@@ -1672,12 +2192,11 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       if (controls.enabled) controls.update();
       renderer.render(scene, camera);
       if (frame % 45 === 0) {
-        setTravelled(Math.floor(Math.hypot(pip.root.position.x, pip.root.position.z)));
+        const nearest = nearestDistricts(pip.root.position.x, pip.root.position.z)[0].district;
+        setTravelled(Math.floor(Math.hypot(pip.root.position.x - selectedDistrict.x, pip.root.position.z - selectedDistrict.z)));
         setLocation(insideHeroHouse && heroHouse
           ? `${heroHouse.name} · ${houseFloor === 1 ? 'upstairs' : 'ground floor'}`
-          : Math.hypot(pip.root.position.x + 10.5, pip.root.position.z - 9.2) < 7
-            ? 'Signature district · outdoors'
-            : 'Town green · outdoors');
+          : `${nearest.name} · outdoors`);
       }
       frame += 1;
     }
@@ -1688,7 +2207,12 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+      document.removeEventListener('mousemove', onLockedMouseMove);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
+      document.removeEventListener('pointerlockerror', onPointerLockError);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       dpadCleanups.forEach((cleanup) => cleanup());
@@ -1701,6 +2225,8 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
       });
       renderer.dispose();
       renderer.domElement.remove();
+      setMouseCaptured(false);
+      setMouseLookFallback(false);
     };
   }, [config, seed]);
 
@@ -1715,10 +2241,15 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         {viewMode === 'third' ? 'Enter first person' : 'Show Pip'}
       </button>
       {viewMode === 'first' && <span className="pointer-events-none absolute left-1/2 top-1/2 z-20 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 shadow-[0_0_0_1px_rgba(29,42,29,0.35)]" aria-hidden="true" />}
+      {viewMode === 'first' && (
+        <output aria-live="polite" className="pointer-events-none absolute right-3 top-[116px] z-30 rounded-full border border-white/30 bg-[#263426]/68 px-3 py-1.5 text-[8px] font-bold uppercase tracking-[0.1em] text-white/85 shadow-lg backdrop-blur-md sm:right-5 sm:top-[120px] sm:text-[9px]">
+          {mouseCaptured ? 'Mouse captured · Esc releases' : mouseLookFallback ? 'Pointer lock blocked · drag to look' : 'Click world to capture mouse'}
+        </output>
+      )}
       <div className="pointer-events-none absolute bottom-[86px] left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/35 bg-[#263426]/72 px-3 py-1.5 text-[9px] font-bold uppercase tracking-[0.13em] text-white/85 shadow-lg backdrop-blur-md sm:text-[10px]">
         {hoveredSecret
           ? foundSecrets.includes(hoveredSecret) ? 'Oddity rediscovered · click it' : 'Something odd is here · click it'
-          : `${location} · ${travelled}m from the green`}
+          : `${location} · ${travelled}m from arrival`}
       </div>
       <div className="absolute bottom-[116px] right-3 z-30 grid grid-cols-3 gap-1 sm:bottom-[122px] sm:right-5" aria-label="Move Pip">
         <span />
@@ -1729,7 +2260,9 @@ export function InfiniteWorld({ completed, config, foundSecrets, onSecret, progr
         <button type="button" data-move="right" aria-label="Move Pip right" className="world-move-button">→</button>
       </div>
       <div className="pointer-events-none absolute bottom-[122px] left-4 z-20 hidden rounded-full border border-white/30 bg-[#263426]/60 px-3 py-1.5 text-[9px] font-semibold text-white/75 backdrop-blur sm:block">
-        {viewMode === 'first' ? 'WASD to walk · drag to look · F changes camera' : `WASD to explore · ${Math.round(MAP_HALF_EXTENT)}m map edge · F first person`}
+        {viewMode === 'first'
+          ? mouseCaptured ? 'Mouse captured · Esc releases · WASD to walk' : mouseLookFallback ? 'Drag to look · WASD to walk · F changes camera' : 'Click world for mouse look · drag on touch · F changes camera'
+          : `WASD to explore · ~${Math.round(MAP_HALF_EXTENT * 2)}m continent · F first person`}
       </div>
     </div>
   );

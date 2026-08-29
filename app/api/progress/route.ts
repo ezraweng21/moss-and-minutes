@@ -4,7 +4,18 @@ import { getD1 } from '@/db';
 export const dynamic = 'force-dynamic';
 
 const SECRET_IDS = ['windmill', 'train', 'pond', 'mailbox', 'chimney', 'mushroom'];
-const BIOMES = ['meadow', 'alpine', 'autumn', 'coastal', 'moonlit'] as const;
+const BIOMES = [
+  'meadow',
+  'alpine',
+  'autumn',
+  'coastal',
+  'moonlit',
+  'coral',
+  'volcanic',
+  'desert',
+  'marsh',
+  'crystal',
+] as const;
 const DEFAULT_BIOME = 'meadow';
 const DETAILS_PER_SESSION = 24;
 
