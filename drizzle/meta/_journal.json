@@ -15,6 +15,13 @@
       "when": 1788032726809,
       "tag": "0001_yummy_firestar",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1788035960707,
+      "tag": "0002_sturdy_daredevil",
+      "breakpoints": true
     }
   ]
 }

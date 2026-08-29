@@ -4,6 +4,12 @@ import { getD1 } from '@/db';
 export const dynamic = 'force-dynamic';
 
 const SECRET_IDS = ['windmill', 'train', 'pond', 'mailbox', 'chimney', 'mushroom'];
+const BIOMES = ['meadow', 'alpine', 'autumn', 'coastal', 'moonlit'] as const;
+const DEFAULT_BIOME = 'meadow';
+const DETAILS_PER_SESSION = 24;
+
+type Biome = (typeof BIOMES)[number];
+type BiomeStats = { sessions: number; minutes: number; details: number };
 
 type PlayerRow = {
   user_id: string;
@@ -55,6 +61,16 @@ async function ensureSchema() {
         completed_at TEXT NOT NULL,
         FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
       )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS biome_progress (
+        user_id TEXT NOT NULL,
+        biome TEXT NOT NULL,
+        sessions INTEGER DEFAULT 0 NOT NULL,
+        minutes INTEGER DEFAULT 0 NOT NULL,
+        details INTEGER DEFAULT 0 NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, biome),
+        FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
+      )`),
       db.prepare('CREATE INDEX IF NOT EXISTS idx_focus_sessions_user_date ON focus_sessions(user_id, date_key)'),
       db.prepare('CREATE INDEX IF NOT EXISTS idx_focus_sessions_user_completed ON focus_sessions(user_id, completed_at)'),
     ]);
@@ -87,6 +103,10 @@ function parseSecrets(value: string) {
   } catch {
     return [];
   }
+}
+
+function isBiome(value: unknown): value is Biome {
+  return typeof value === 'string' && (BIOMES as readonly string[]).includes(value);
 }
 
 function dayDifference(previous: string | null, current: string) {
@@ -123,6 +143,22 @@ async function dashboard(user: NonNullable<Awaited<ReturnType<typeof getCurrentU
     FROM focus_sessions WHERE user_id = ? ORDER BY completed_at DESC LIMIT 8`)
     .bind(user.userId)
     .all<{ id: string; date_key: string; focus_minutes: number; xp_earned: number; completed_at: string }>();
+  const biomeResult = await db.prepare(`SELECT biome, sessions, minutes, details
+    FROM biome_progress WHERE user_id = ?`)
+    .bind(user.userId)
+    .all<{ biome: string; sessions: number; minutes: number; details: number }>();
+
+  const biomes = Object.fromEntries(
+    BIOMES.map((biome) => [biome, { sessions: 0, minutes: 0, details: 0 }]),
+  ) as Record<Biome, BiomeStats>;
+  for (const row of biomeResult.results ?? []) {
+    if (!isBiome(row.biome)) continue;
+    biomes[row.biome] = {
+      sessions: Number(row.sessions) || 0,
+      minutes: Number(row.minutes) || 0,
+      details: Number(row.details) || 0,
+    };
+  }
 
   const currentFloor = xpFloorForLevel(player.level);
   const nextFloor = xpFloorForLevel(player.level + 1);
@@ -145,6 +181,7 @@ async function dashboard(user: NonNullable<Awaited<ReturnType<typeof getCurrentU
     },
     activity: activityResult.results ?? [],
     recent: recentResult.results ?? [],
+    biomes,
     award: award ?? null,
   };
 }
@@ -189,9 +226,11 @@ export async function POST(request: Request) {
   const dateKey = typeof body.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dateKey) ? body.dateKey : '';
   const durationSeconds = Number(body.durationSeconds);
   const mode = body.mode === 'focus' ? 'focus' : '';
+  const biome = body.biome === undefined ? DEFAULT_BIOME : body.biome;
   if (!sessionId || !dateKey || !mode || !Number.isFinite(durationSeconds) || durationSeconds < 60 || durationSeconds > 10_800) {
     return Response.json({ error: 'Invalid focus session.' }, { status: 400 });
   }
+  if (!isBiome(biome)) return Response.json({ error: 'Unknown biome.' }, { status: 400 });
   const duplicate = await db.prepare('SELECT id FROM focus_sessions WHERE id = ? AND user_id = ?').bind(sessionId, user.userId).first();
   if (duplicate) return Response.json(await dashboard(user));
 
@@ -207,12 +246,20 @@ export async function POST(request: Request) {
   await db.batch([
     db.prepare(`INSERT INTO focus_sessions
       (id, user_id, duration_seconds, focus_minutes, xp_earned, details_built, mode, date_key, completed_at)
-      VALUES (?, ?, ?, ?, ?, 24, 'focus', ?, ?)`)
+      VALUES (?, ?, ?, ?, ?, ${DETAILS_PER_SESSION}, 'focus', ?, ?)`)
       .bind(sessionId, user.userId, Math.round(durationSeconds), focusMinutes, xpEarned, dateKey, completedAt),
     db.prepare(`UPDATE players SET xp = ?, level = ?, streak_days = ?, longest_streak = ?,
-      total_sessions = total_sessions + 1, total_minutes = total_minutes + ?, total_details = total_details + 24,
+      total_sessions = total_sessions + 1, total_minutes = total_minutes + ?, total_details = total_details + ${DETAILS_PER_SESSION},
       last_session_date = ?, updated_at = ? WHERE user_id = ?`)
       .bind(nextXp, nextLevel, nextStreak, nextLongest, focusMinutes, dateKey, completedAt, user.userId),
+    db.prepare(`INSERT INTO biome_progress (user_id, biome, sessions, minutes, details, updated_at)
+      VALUES (?, ?, 1, ?, ?, ?)
+      ON CONFLICT(user_id, biome) DO UPDATE SET
+        sessions = biome_progress.sessions + 1,
+        minutes = biome_progress.minutes + excluded.minutes,
+        details = biome_progress.details + excluded.details,
+        updated_at = excluded.updated_at`)
+      .bind(user.userId, biome, focusMinutes, DETAILS_PER_SESSION, completedAt),
   ]);
 
   return Response.json(await dashboard(user, { xp: xpEarned, label: `${focusMinutes} focused minutes` }));

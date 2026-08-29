@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: 'Moss & Minutes — A world grows while you focus',
   description:
-    'A procedural 3D focus timer where Pip raises terrain, builds a miniature world, and saves your year of focused sessions.',
+    'A 3D focus timer where Pip builds five finite biome towns one detailed piece at a time and saves your year of focused sessions.',
   openGraph: {
     title: 'Moss & Minutes',
     description: 'A world grows while you focus.',
@@ -24,7 +24,7 @@ export const metadata: Metadata = {
         url: '/og.png',
         width: 1200,
         height: 630,
-        alt: 'Moss & Minutes — a procedural 3D miniature world growing while you focus',
+        alt: 'Moss & Minutes — five detailed 3D biome towns growing while you focus',
       },
     ],
   },

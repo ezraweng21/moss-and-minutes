@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const players = sqliteTable(
   'players',
@@ -38,6 +38,19 @@ export const focusSessions = sqliteTable(
     index('idx_focus_sessions_user_date').on(table.userId, table.dateKey),
     index('idx_focus_sessions_user_completed').on(table.userId, table.completedAt),
   ],
+);
+
+export const biomeProgress = sqliteTable(
+  'biome_progress',
+  {
+    userId: text('user_id').notNull().references(() => players.userId, { onDelete: 'cascade' }),
+    biome: text('biome').notNull(),
+    sessions: integer('sessions').notNull().default(0),
+    minutes: integer('minutes').notNull().default(0),
+    details: integer('details').notNull().default(0),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.biome] })],
 );
 
 export const authSessions = sqliteTable(

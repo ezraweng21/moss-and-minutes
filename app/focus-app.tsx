@@ -36,7 +36,14 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { DEFAULT_WORLD_CONFIG, type WorldConfig } from '@/components/world-config';
+import {
+  BIOME_ATLAS,
+  BIOME_BY_ID,
+  configForBiome,
+  DEFAULT_WORLD_CONFIG,
+  type BiomeId,
+  type WorldConfig,
+} from '@/components/world-config';
 
 const InfiniteWorld = lazy(() => import('@/components/infinite-world').then((module) => ({ default: module.InfiniteWorld })));
 
@@ -45,8 +52,6 @@ type BuildJob = {
   action: string;
   done: string;
   icon: string;
-  x: number;
-  y: number;
 };
 
 type InitialUser = {
@@ -72,6 +77,7 @@ type DashboardData = {
     chapter: number;
   };
   activity: Array<{ date_key: string; sessions: number; minutes: number }>;
+  biomes: Record<BiomeId, { details: number; minutes: number; sessions: number }>;
   recent: Array<{ id: string; date_key: string; focus_minutes: number; xp_earned: number; completed_at: string }>;
   award: { xp: number; label: string } | null;
 };
@@ -83,32 +89,94 @@ type FocusAppProps = {
   signOutPath: string;
 };
 
-const JOBS: BuildJob[] = [
-  { label: 'Decode the world seed', action: 'Reading the shape hidden in the seed', done: 'The seed revealed the first stretch of living terrain', icon: '🧬', x: 50, y: 50 },
-  { label: 'Raise the western ridge', action: 'Winching a mossy ridge into place', done: 'A western ridge now frames the world', icon: '⛰️', x: 50, y: 50 },
-  { label: 'Carve the riverbed', action: 'Following the lowest line through the hills', done: 'Water found a path through the terrain', icon: '💧', x: 50, y: 50 },
-  { label: 'Shape the eastern meadow', action: 'Smoothing a meadow into the riverbank', done: 'The meadow joined the landscape without a seam', icon: '🌱', x: 50, y: 50 },
-  { label: 'Lay the wandering path', action: 'Testing every stepping stone twice', done: 'A winding route connects the new land', icon: '👣', x: 50, y: 50 },
-  { label: 'Sink bridge pilings', action: 'Setting four stubborn timber posts', done: 'The creek has four bridge foundations', icon: '🪵', x: 50, y: 50 },
-  { label: 'Build the arched bridge', action: 'Bending the planks over the water', done: 'A bowed footbridge crosses the creek', icon: '🔨', x: 50, y: 50 },
-  { label: 'Set the cottage stone', action: 'Leveling the smallest foundation', done: 'The cottage has a stone footprint', icon: '🪨', x: 50, y: 50 },
-  { label: 'Raise the cottage walls', action: 'Lifting cream plaster walls into place', done: 'Four snug walls appeared on the hill', icon: '🧱', x: 50, y: 50 },
-  { label: 'Fold the red roof', action: 'Balancing two very steep roof halves', done: 'A red roof now shelters the cottage', icon: '🏠', x: 50, y: 50 },
-  { label: 'Fit windows and chimney', action: 'Checking the blue glass for fingerprints', done: 'Windows, door, mailbox, and chimney arrived', icon: '🪟', x: 50, y: 50 },
-  { label: 'Grow the pine grove', action: 'Planting each tall tree at the right altitude', done: 'The pines took root one by one across the ridge', icon: '🌲', x: 50, y: 50 },
-  { label: 'Grow the distant groves', action: 'Letting moisture and slope choose every tree', done: 'Seeded groves spread into the streamed horizon', icon: '🌳', x: 50, y: 50 },
-  { label: 'Seed the wildflower field', action: 'Planting each tiny stem and bloom in turn', done: 'Wildflowers opened one by one across the sunlit bank', icon: '🌼', x: 50, y: 50 },
-  { label: 'Fill the reed pond', action: 'Persuading the reeds to stand upright', done: 'A reed-ringed pond settled into the lowland', icon: '🪷', x: 50, y: 50 },
-  { label: 'Raise the windmill tower', action: 'Stacking the white stone drum', done: 'The windmill tower reached the ridge line', icon: '🏗️', x: 50, y: 50 },
-  { label: 'Catch the wind', action: 'Giving the blades one careful spin', done: 'The windmill started turning in real time', icon: '🌬️', x: 50, y: 50 },
-  { label: 'Set the railway sleepers', action: 'Spacing thirty-one tiny wooden ties', done: 'A rail bed curved along the valley edge', icon: '🛤️', x: 50, y: 50 },
-  { label: 'Run the pocket railway', action: 'Sending the red engine on its first loop', done: 'The miniature train began circling the world', icon: '🚂', x: 50, y: 50 },
-  { label: 'Build the tiny station', action: 'Adding a roof large enough for three mice', done: 'A pocket station opened beside the track', icon: '🚉', x: 50, y: 50 },
-  { label: 'Raise the lookout', action: 'Climbing up with the final platform board', done: 'The lookout can see the generated horizon', icon: '🔭', x: 50, y: 50 },
-  { label: 'Light the path', action: 'Switching on twelve warm lanterns', done: 'A golden route glows through the world', icon: '🏮', x: 50, y: 50 },
-  { label: 'Hide the oddities', action: 'Pretending not to place a suspicious frog', done: 'Rocks, mushrooms, and six secrets moved in', icon: '🐸', x: 50, y: 50 },
-  { label: 'Release the fireflies', action: 'Opening one very sparkly matchbox', done: 'The finished world came alive with light', icon: '✨', x: 50, y: 50 },
+const chapterJob = (icon: string, label: string, action: string, done: string): BuildJob => ({ icon, label, action, done });
+
+const CHAPTER_OPENING: BuildJob[] = [
+  chapterJob('🧬', 'Read this chapter’s contour lines', 'Finding the next buildable pocket in the map seed', 'A precise new parcel appeared on Pip’s plan'),
+  chapterJob('📍', 'Stake the next town edge', 'Tapping tiny survey pegs into the soil', 'The chapter now has a clear footprint'),
+  chapterJob('👣', 'Extend the walking route', 'Testing every bend with very small boots', 'A new route joins the town without a seam'),
+  chapterJob('🪨', 'Set individual footing stones', 'Leveling each stone before choosing the next', 'Another foundation course sits firmly in the terrain'),
+  chapterJob('🪵', 'Join the floorboards', 'Fitting boards around doors, hearths, and stairwells', 'The newest rooms have a walkable floor'),
+  chapterJob('🧱', 'Raise the wall frames', 'Lifting one post, brace, and lintel at a time', 'A fresh part of the town has a visible skeleton'),
+  chapterJob('🪟', 'Cut doors and windows', 'Framing every opening instead of painting it on', 'Doors and mullioned windows now have real depth'),
+  chapterJob('🪜', 'Fit stairs and the upper landing', 'Checking every tread against Pip’s stride', 'Another vertical route can be explored'),
 ];
+
+const BIOME_CHAPTER_JOBS: Record<BiomeId, BuildJob[]> = {
+  meadow: [
+    chapterJob('🌿', 'Lay the glasshouse curb', 'Setting eighteen low stones around the growing beds', 'The glasshouse has a measured stone perimeter'),
+    chapterJob('🏗️', 'Raise the iron glasshouse ribs', 'Joining every slender post at the roof ridge', 'A complete greenhouse frame stands beside the lane'),
+    chapterJob('🪟', 'Glaze the greenhouse', 'Sliding translucent panes between the ribs', 'The seed house catches the meadow light'),
+    chapterJob('🪴', 'Build the seed beds', 'Boxing six beds and planting sprouts one by one', 'Rows of tiny crops fill the greenhouse'),
+    chapterJob('🍯', 'Stack the apiary', 'Adding each painted hive tier and rain cap', 'Five beehives line the garden path'),
+    chapterJob('🪨', 'Curve the creek bridge', 'Bending separate planks over the low water', 'A bowed timber crossing links the hedged lanes'),
+    chapterJob('🌬️', 'Tune the meadow windmill', 'Balancing the hub and four timber sails', 'Millie the windmill turns above Mosswick'),
+    chapterJob('🚂', 'Extend the pocket railway', 'Spacing sleepers, rails, and one red engine', 'The meadow train has another finished stretch'),
+    chapterJob('🌼', 'Plant the kitchen gardens', 'Tucking flowers and herbs into individual planters', 'The hall’s threshold looks lived in'),
+    chapterJob('🌳', 'Thicken the hedgerows', 'Letting moisture choose each tree and shrub', 'Mosswick’s green boundary has deepened'),
+  ],
+  alpine: [
+    chapterJob('🪨', 'Lay the switchback slabs', 'Turning thirty-four stones up the snowy grade', 'A climbable zig-zag reaches the high platform'),
+    chapterJob('🏔️', 'Stack the observatory drums', 'Seating tapered stone rings into the slope', 'The mountain observatory has a sturdy tower'),
+    chapterJob('❄️', 'Cap the ledges with snow', 'Dusting each masonry tier without burying the windows', 'Snow defines every observatory level'),
+    chapterJob('🪟', 'Fit the high windows', 'Aiming six panes at different ridgelines', 'The round tower looks out in every direction'),
+    chapterJob('🌐', 'Close the observatory dome', 'Joining the slate shell around its viewing slit', 'A dark dome crowns Cloudstep Peaks'),
+    chapterJob('🔭', 'Mount the brass telescope', 'Balancing the long barrel on its turning cradle', 'The telescope points above the treeline'),
+    chapterJob('♨️', 'Ring the hot spring', 'Placing twenty-two warm stones around the water', 'A sheltered spring steams below the tower'),
+    chapterJob('🚩', 'Set the snow-route poles', 'Marking the safe line back to the lodge', 'Seven bright poles guide winter walkers'),
+    chapterJob('🪵', 'Weatherproof the expedition lodge', 'Fitting slate, timber trim, and a deep chimney', 'The lodge is ready for another mountain night'),
+    chapterJob('🌲', 'Plant the high spruce line', 'Giving every conifer a stable patch of slope', 'A darker alpine grove frames the basin'),
+  ],
+  autumn: [
+    chapterJob('🌳', 'Spread the ancient roots', 'Turning twelve great roots through the copper soil', 'The hollow library grips the hillside'),
+    chapterJob('🪵', 'Stack the hollow trunk rooms', 'Joining six irregular timber chambers', 'Copperleaf’s library tower has taken shape'),
+    chapterJob('🚪', 'Carve the library doorway', 'Framing a snug entrance inside the bark', 'The hollow tree can welcome readers'),
+    chapterJob('📚', 'Fit the circular bookshelves', 'Leveling shelves around the inside curve', 'Book ledges wrap the library trunk'),
+    chapterJob('🪜', 'Wind the spiral stair', 'Adding eighteen treads around the old tree', 'A stair curls toward the canopy room'),
+    chapterJob('🪵', 'Build the reading deck', 'Bracing a round platform between the branches', 'A high reading terrace overlooks Ambervale'),
+    chapterJob('🍂', 'Grow the copper canopy', 'Placing branch crowns in warm layers', 'The library wears a broad autumn roof'),
+    chapterJob('🎃', 'Roll in the pumpkin ring', 'Settling twenty pumpkins around the roots', 'A harvest circle brightens the library green'),
+    chapterJob('🍄', 'Tuck in woodland oddities', 'Hiding tiny fungi between roots and path stones', 'The understorey rewards careful explorers'),
+    chapterJob('🍁', 'Scatter the late leaves', 'Letting the breeze choose every last accent', 'Ambervale’s chapter ends in copper light'),
+  ],
+  coastal: [
+    chapterJob('🪵', 'Lay the harbor pier planks', 'Fitting thirty boards above the cove', 'A long timber pier reaches the water'),
+    chapterJob('⚓', 'Drive the pier piles', 'Setting paired posts beneath every fifth plank', 'The working dock has a believable structure'),
+    chapterJob('🌊', 'Mark the tide line', 'Placing stones and buoys along the shallows', 'The cove edge reads clearly from shore'),
+    chapterJob('🗼', 'Stack the lighthouse tiers', 'Tapering six masonry rings toward the sky', 'Tideglass has a tall striped beacon tower'),
+    chapterJob('🪟', 'Glaze the lantern room', 'Wrapping clear panes around the lamp', 'The beacon chamber catches the sea light'),
+    chapterJob('🫶', 'Build the balcony rail', 'Spacing twenty iron posts around the lantern', 'A narrow gallery circles the lighthouse'),
+    chapterJob('💡', 'Aim the turning beacon', 'Balancing a warm beam on its rotating spindle', 'The lighthouse sweeps the cove in real time'),
+    chapterJob('⛵', 'Assemble the harbor boat', 'Joining hull sides, mast, deck, and sail', 'A complete little sailboat rests by the pier'),
+    chapterJob('🛠️', 'Finish the harbor house trim', 'Painting teal rails, shutters, and rainwork', 'The climbable house belongs to the coast'),
+    chapterJob('🟠', 'String the working buoys', 'Placing ten alternating markers by hand', 'The harbor route is ready for small craft'),
+  ],
+  moonlit: [
+    chapterJob('⭐', 'Map the constellation stones', 'Setting thirty markers in widening star rings', 'A celestial path circles the hollow'),
+    chapterJob('🌙', 'Fill the moonwell', 'Pouring luminous water into the dark basin', 'The moonwell reflects Starfall’s sky'),
+    chapterJob('🪨', 'Build the moonwell ring', 'Fitting twenty-two slate blocks around the glow', 'A hand-built rim contains the light'),
+    chapterJob('💎', 'Grow the crystal garden', 'Raising forty-two differently angled shards', 'A violet crystal field surrounds the well'),
+    chapterJob('🕯️', 'Raise the stargazer pillars', 'Setting six lamps at the cardinal paths', 'Crystal lights mark the moonwell approaches'),
+    chapterJob('🌐', 'Assemble the armillary', 'Balancing three copper rings around a crystal star', 'The little sky model turns above its plinth'),
+    chapterJob('🍄', 'Plant the glowing fungi', 'Tucking eighteen luminous caps around the circle', 'A soft fungal halo fills the undergrowth'),
+    chapterJob('🪟', 'Light the astronomers’ house', 'Fitting blue panes and copper interior accents', 'The two-storey house glows beside the garden'),
+    chapterJob('🌌', 'Tune the night atmosphere', 'Balancing stars, fireflies, and deep fog', 'Starfall keeps its details readable after dark'),
+    chapterJob('🔭', 'Align the stargazing terrace', 'Turning the final rail toward the brightest gap', 'The hollow has a quiet place to watch the sky'),
+  ],
+};
+
+const CHAPTER_CLOSING: BuildJob[] = [
+  chapterJob('🪑', 'Furnish the new rooms', 'Placing tables, chairs, shelves, jars, and a bed', 'The interiors gained another lived-in layer'),
+  chapterJob('🧹', 'Sweep the thresholds', 'Clearing the doorway and every stair tread', 'The newest spaces are ready to explore'),
+  chapterJob('🌳', 'Plant the surrounding ecology', 'Choosing each tree from slope and moisture', 'The chapter blends into its biome'),
+  chapterJob('🏮', 'Light the return path', 'Switching on the next run of warm markers', 'Pip can find the way home after dusk'),
+  chapterJob('🐸', 'Hide one tiny oddity', 'Putting a secret where curious walkers might notice', 'The atlas gained another reason to look closely'),
+  chapterJob('✨', 'Finish this chapter’s details', 'Checking every new piece before packing the tools', 'Twenty-four chapter actions are complete'),
+];
+
+const JOBS_BY_BIOME = Object.fromEntries(
+  BIOME_ATLAS.map((biome) => [biome.id, [...CHAPTER_OPENING, ...BIOME_CHAPTER_JOBS[biome.id], ...CHAPTER_CLOSING]]),
+) as Record<BiomeId, BuildJob[]>;
 
 const SECRETS = [
   { id: 'windmill', label: 'Check the windmill', x: 17, y: 43, emoji: '🌬️', message: 'The windmill insists its name is Millie.' },
@@ -145,46 +213,10 @@ const WORLD_LAB_GROUPS: Array<{
   options: Array<{ icon: string; label: string; value: string }>;
 }> = [
   {
-    key: 'size', label: 'View distance', description: 'How many seamless terrain chunks stream around Pip',
-    options: [
-      { value: 'valley', label: 'Valley · 5×5 chunks', icon: '🏞️' },
-      { value: 'province', label: 'Province · 7×7', icon: '🗺️' },
-      { value: 'realm', label: 'Realm · 9×9', icon: '🌍' },
-    ],
-  },
-  {
-    key: 'camera', label: 'Camera', description: 'Tabletop composition or a larger explorable view',
+    key: 'camera', label: 'Camera', description: 'Tabletop composition or a closer exploration view',
     options: [
       { value: 'diorama', label: 'Diorama', icon: '🔎' },
       { value: 'explore', label: 'Explore', icon: '🧭' },
-    ],
-  },
-  {
-    key: 'landform', label: 'Landform', description: 'A different height algorithm, not just a color swap',
-    options: [
-      { value: 'island', label: 'Moss island', icon: '🏝️' },
-      { value: 'highlands', label: 'Highlands', icon: '⛰️' },
-      { value: 'archipelago', label: 'Archipelago', icon: '🪨' },
-      { value: 'riverlands', label: 'Riverlands', icon: '🏞️' },
-    ],
-  },
-  {
-    key: 'biome', label: 'Biome', description: 'Terrain, plants, sky, water, fog, and architecture palette',
-    options: [
-      { value: 'meadow', label: 'Moss meadow', icon: '🌿' },
-      { value: 'alpine', label: 'Alpine', icon: '🏔️' },
-      { value: 'autumn', label: 'Autumn', icon: '🍂' },
-      { value: 'coastal', label: 'Coastal', icon: '🌊' },
-      { value: 'moonlit', label: 'Moonlit', icon: '🌙' },
-    ],
-  },
-  {
-    key: 'settlement', label: 'Settlement story', description: 'Changes the satellite landmarks across the map',
-    options: [
-      { value: 'hamlet', label: 'Cottage hamlets', icon: '🏘️' },
-      { value: 'railway', label: 'Railway outposts', icon: '🚉' },
-      { value: 'sanctuary', label: 'Old sanctuary', icon: '🏛️' },
-      { value: 'wilds', label: 'Untamed wilds', icon: '🗿' },
     ],
   },
   {
@@ -215,8 +247,14 @@ const WORLD_LAB_GROUPS: Array<{
   },
 ];
 
-const WORLD_COMBINATIONS = WORLD_LAB_GROUPS.reduce((total, group) => total * group.options.length, 1);
-const WORLD_STREAM_RADII: Record<WorldConfig['size'], string> = { valley: '5×5', province: '7×7', realm: '9×9' };
+const WORLD_COMBINATIONS = BIOME_ATLAS.length * WORLD_LAB_GROUPS.reduce((total, group) => total * group.options.length, 1);
+const BIOME_COMPLETION_SESSIONS = 12;
+
+type BiomeProgress = DashboardData['biomes'][BiomeId];
+
+function emptyBiomeProgress(): Record<BiomeId, BiomeProgress> {
+  return Object.fromEntries(BIOME_ATLAS.map((biome) => [biome.id, { details: 0, minutes: 0, sessions: 0 }])) as Record<BiomeId, BiomeProgress>;
+}
 
 function localDateKey(date = new Date()) {
   const year = date.getFullYear();
@@ -275,6 +313,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   const [remaining, setRemaining] = useState(25 * 60);
   const [running, setRunning] = useState(false);
   const [completed, setCompleted] = useState(false);
+  const [completionDismissed, setCompletionDismissed] = useState(false);
   const [tourMode, setTourMode] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [foundSecrets, setFoundSecrets] = useState<string[]>([]);
@@ -286,6 +325,8 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   const [worldLabOpen, setWorldLabOpen] = useState(false);
   const [worldConfig, setWorldConfig] = useState<WorldConfig>(DEFAULT_WORLD_CONFIG);
   const [worldDraft, setWorldDraft] = useState<WorldConfig>(DEFAULT_WORLD_CONFIG);
+  const [guestBiomes, setGuestBiomes] = useState<Record<BiomeId, BiomeProgress>>(() => emptyBiomeProgress());
+  const [sessionBaseSessions, setSessionBaseSessions] = useState(0);
   const [lastAward, setLastAward] = useState<{ xp: number; label: string } | null>(null);
   const [worldSeed, setWorldSeed] = useState(() => {
     const source = initialUser?.email ?? 'guest-world';
@@ -298,9 +339,10 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   const completionSavedRef = useRef(false);
   const sceneRef = useRef<HTMLDivElement>(null);
 
+  const jobs = JOBS_BY_BIOME[worldConfig.biome];
   const progress = completed ? 1 : Math.min(1, Math.max(0, (duration - remaining) / duration));
-  const builtCount = completed ? JOBS.length : Math.min(JOBS.length, Math.floor(progress * JOBS.length));
-  const currentJob = JOBS[Math.min(builtCount, JOBS.length - 1)];
+  const builtCount = completed ? jobs.length : Math.min(jobs.length, Math.floor(progress * jobs.length));
+  const currentJob = jobs[Math.min(builtCount, jobs.length - 1)];
 
   const activityMap = useMemo(
     () => new Map((dashboard?.activity ?? []).map((day) => [day.date_key, day])),
@@ -311,6 +353,29 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
     () => dashboard ? ACHIEVEMENTS.filter((achievement) => achievement.test(dashboard.profile)).length : 0,
     [dashboard],
   );
+
+  useEffect(() => {
+    if (initialUser) return;
+    try {
+      const saved = window.localStorage.getItem('moss-minutes-biome-atlas-v1');
+      if (!saved) return;
+      const parsed = JSON.parse(saved) as Partial<Record<BiomeId, Partial<BiomeProgress>>>;
+      const next = emptyBiomeProgress();
+      BIOME_ATLAS.forEach((biome) => {
+        const value = parsed[biome.id];
+        if (!value) return;
+        next[biome.id] = {
+          details: Math.max(0, Number(value.details) || 0),
+          minutes: Math.max(0, Number(value.minutes) || 0),
+          sessions: Math.max(0, Number(value.sessions) || 0),
+        };
+      });
+      const timer = window.setTimeout(() => setGuestBiomes(next), 0);
+      return () => window.clearTimeout(timer);
+    } catch {
+      // Guest progress is a convenience; a malformed browser value should not stop the timer.
+    }
+  }, [initialUser]);
 
   useEffect(() => {
     if (!initialUser) return;
@@ -347,7 +412,24 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   }, [initialUser]);
 
   const saveCompletedSession = useCallback(async () => {
-    if (!initialUser || tourMode) return;
+    if (tourMode) return;
+    const focusMinutes = Math.max(1, Math.round(duration / 60));
+    if (!initialUser) {
+      setGuestBiomes((previous) => {
+        const next = {
+          ...previous,
+          [worldConfig.biome]: {
+            details: previous[worldConfig.biome].details + jobs.length,
+            minutes: previous[worldConfig.biome].minutes + focusMinutes,
+            sessions: previous[worldConfig.biome].sessions + 1,
+          },
+        };
+        try { window.localStorage.setItem('moss-minutes-biome-atlas-v1', JSON.stringify(next)); } catch { /* private browsing can reject storage */ }
+        return next;
+      });
+      setLastAward({ xp: 0, label: `${BIOME_BY_ID[worldConfig.biome].name} grew locally` });
+      return;
+    }
     const sessionId = typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -357,13 +439,14 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
         sessionId,
         dateKey: localDateKey(),
         durationSeconds: duration,
+        biome: worldConfig.biome,
         mode: 'focus',
       });
       setStatsError(null);
     } catch {
       setStatsError('This session finished, but it could not be added to your yearbook.');
     }
-  }, [duration, initialUser, postProgress, tourMode]);
+  }, [duration, initialUser, jobs.length, postProgress, tourMode, worldConfig.biome]);
 
   useEffect(() => {
     if (!running) return;
@@ -373,6 +456,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
       if (next <= 0) {
         setRunning(false);
         setCompleted(true);
+        setCompletionDismissed(false);
         if (!completionSavedRef.current) {
           completionSavedRef.current = true;
           void saveCompletedSession();
@@ -391,12 +475,16 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
     return () => window.clearTimeout(timer);
   }, [secretToast]);
 
-  const recentJobs = useMemo(() => JOBS.slice(Math.max(0, builtCount - 4), builtCount).reverse(), [builtCount]);
+  const recentJobs = useMemo(() => jobs.slice(Math.max(0, builtCount - 4), builtCount).reverse(), [builtCount, jobs]);
 
   const begin = (seconds = remaining) => {
     if (seconds <= 0) return;
-    if (completed || seconds === duration) completionSavedRef.current = false;
+    if (completed || seconds === duration) {
+      completionSavedRef.current = false;
+      setSessionBaseSessions((dashboard?.biomes ?? guestBiomes)[worldConfig.biome].sessions);
+    }
     setLastAward(null);
+    setCompletionDismissed(false);
     setCompleted(false);
     setRemaining(seconds);
     endAtRef.current = Date.now() + seconds * 1000;
@@ -412,6 +500,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
     const seconds = minutes * 60;
     setRunning(false);
     setCompleted(false);
+    setCompletionDismissed(false);
     setTourMode(false);
     completionSavedRef.current = false;
     setLastAward(null);
@@ -427,6 +516,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   const reset = () => {
     setRunning(false);
     setCompleted(false);
+    setCompletionDismissed(false);
     completionSavedRef.current = false;
     setLastAward(null);
     setRemaining(duration);
@@ -435,6 +525,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   const prepareWorldChange = () => {
     setRunning(false);
     setCompleted(false);
+    setCompletionDismissed(false);
     setTourMode(false);
     completionSavedRef.current = false;
     setLastAward(null);
@@ -442,11 +533,11 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   };
 
   const makeRandomSeed = () => {
-    const next = typeof crypto.getRandomValues === 'function'
-      ? crypto.getRandomValues(new Uint32Array(1))[0] % 10000
-      : Math.floor(Math.random() * 10000);
+    const next = crypto.getRandomValues(new Uint32Array(1))[0] % 10000;
     return `MOSS-${String(next).padStart(4, '0')}`;
   };
+
+  const randomIndex = (length: number) => crypto.getRandomValues(new Uint32Array(1))[0] % length;
 
   const generateNewWorld = () => {
     prepareWorldChange();
@@ -460,9 +551,10 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   };
 
   const surpriseWorldDraft = () => {
-    const next: Record<string, string> = { ...worldDraft };
+    const biome = BIOME_ATLAS[randomIndex(BIOME_ATLAS.length)].id;
+    const next: Record<string, string> = { ...configForBiome(biome, worldDraft) };
     WORLD_LAB_GROUPS.forEach((group) => {
-      const option = group.options[Math.floor(Math.random() * group.options.length)];
+      const option = group.options[randomIndex(group.options.length)];
       next[group.key] = option.value;
     });
     setWorldDraft(next as WorldConfig);
@@ -477,6 +569,15 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
     setWorldLabOpen(false);
   };
 
+  const selectBiome = (biome: BiomeId) => {
+    if (running || biome === worldConfig.biome) return;
+    prepareWorldChange();
+    const next = configForBiome(biome, worldConfig);
+    setWorldConfig(next);
+    setWorldDraft(next);
+    setSessionBaseSessions((dashboard?.biomes ?? guestBiomes)[biome].sessions);
+  };
+
   const startTour = () => {
     setTourMode(true);
     setDuration(60);
@@ -486,6 +587,17 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
     setLastAward(null);
     endAtRef.current = Date.now() + 60_000;
     setRunning(true);
+  };
+
+  const previewFinishedBiome = () => {
+    setTourMode(true);
+    setDuration(60);
+    setRemaining(0);
+    setRunning(false);
+    setCompleted(true);
+    setCompletionDismissed(true);
+    completionSavedRef.current = true;
+    setLastAward(null);
   };
 
   const revealSecret = (secret: (typeof SECRETS)[number]) => {
@@ -506,7 +618,9 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
   };
 
   const pipLine = completed
-    ? 'All done! The kettle is already on.'
+    ? tourMode
+      ? 'Blueprint opened. Nothing was saved, so explore every corner.'
+      : 'All done! The kettle is already on.'
     : running
       ? currentJob.action
       : builtCount > 0
@@ -514,8 +628,15 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
         : 'Plans ready. Boots tied. Let’s make somewhere lovely.';
 
   const profile = dashboard?.profile;
-  const activeBiome = WORLD_LAB_GROUPS.find((group) => group.key === 'biome')?.options.find((option) => option.value === worldConfig.biome)?.label ?? worldConfig.biome;
-  const activeLandform = WORLD_LAB_GROUPS.find((group) => group.key === 'landform')?.options.find((option) => option.value === worldConfig.landform)?.label ?? worldConfig.landform;
+  const activeBiome = BIOME_BY_ID[worldConfig.biome];
+  const biomeProgress = (dashboard?.biomes ?? guestBiomes)[worldConfig.biome];
+  const sessionInFlight = tourMode || completed || remaining < duration;
+  const worldBuildProgress = tourMode
+    ? progress
+    : Math.min(1, ((sessionInFlight ? sessionBaseSessions : biomeProgress.sessions) + (sessionInFlight ? progress : 0)) / BIOME_COMPLETION_SESSIONS);
+  const completedBiomeChapters = Math.min(BIOME_COMPLETION_SESSIONS, biomeProgress.sessions);
+  const biomeComplete = !tourMode && worldBuildProgress >= 0.999;
+  const nextBiomeChapter = Math.min(BIOME_COMPLETION_SESSIONS, completedBiomeChapters + 1);
   const todayMinutes = activityMap.get(localDateKey())?.minutes ?? 0;
   const weekMinutes = Array.from({ length: 7 }, (_, index) => {
     const date = new Date();
@@ -586,7 +707,13 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
           <div className="flex items-center justify-between">
             <p className="text-[11px] font-bold uppercase tracking-[0.19em] text-muted-foreground">Build session</p>
             <span className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-accent-foreground">
-              {tourMode ? 'One-minute tour' : `Chapter ${String(dashboard?.profile.chapter ?? 1).padStart(2, '0')}`}
+              {tourMode && completed
+                ? 'Finished preview'
+                : tourMode
+                  ? 'One-minute tour'
+                  : biomeComplete
+                    ? 'Town complete'
+                    : `Biome chapter ${String(nextBiomeChapter).padStart(2, '0')}`}
             </span>
           </div>
 
@@ -602,7 +729,42 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
             </a>
           )}
 
-          <div className="mt-8">
+          <fieldset className="mt-4" disabled={running}>
+            <div className="flex items-center justify-between gap-3">
+              <legend className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Choose where this session grows</legend>
+              <span className="shrink-0 text-[9px] font-semibold text-primary">{completedBiomeChapters}/{BIOME_COMPLETION_SESSIONS} chapters</span>
+            </div>
+            <div className="mt-2 grid grid-cols-5 gap-1.5" aria-label="Biome atlas">
+              {BIOME_ATLAS.map((biome) => {
+                const selected = worldConfig.biome === biome.id;
+                const progressForBiome = (dashboard?.biomes ?? guestBiomes)[biome.id];
+                return (
+                  <button
+                    key={biome.id}
+                    type="button"
+                    aria-label={`${biome.name}, ${progressForBiome.sessions} completed sessions`}
+                    aria-pressed={selected}
+                    onClick={() => selectBiome(biome.id)}
+                    title={running ? 'Pause or reset before changing biome' : `${biome.name} · ${biome.signature}`}
+                    className={`relative grid min-h-12 place-items-center rounded-xl border text-lg transition ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-background hover:-translate-y-0.5 hover:border-primary/55 hover:bg-muted'} disabled:cursor-not-allowed disabled:opacity-60`}
+                  >
+                    <span aria-hidden="true">{biome.icon}</span>
+                    {progressForBiome.sessions > 0 && <span className={`absolute right-1 top-1 size-1.5 rounded-full ${selected ? 'bg-[#f5d774]' : 'bg-primary'}`} />}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-2 rounded-2xl border border-border bg-muted/45 p-3">
+              <p className="text-xs font-bold">{activeBiome.name}</p>
+              <p className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.1em]" style={{ color: activeBiome.accent }}>{activeBiome.base}</p>
+              <p className="mt-1 text-[9px] leading-4 text-muted-foreground">{activeBiome.signature}</p>
+              <div className="mt-2 h-1 overflow-hidden rounded-full bg-background">
+                <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${worldBuildProgress * 100}%` }} />
+              </div>
+            </div>
+          </fieldset>
+
+          <div className="mt-6">
             <p className="text-[clamp(4.4rem,7vw,6.7rem)] font-semibold leading-none tracking-[-0.08em] tabular-nums">
               {formatTime(remaining)}
             </p>
@@ -613,7 +775,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               />
             </div>
             <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-              <span>{builtCount} of {JOBS.length} details built</span>
+              <span>{builtCount} of {jobs.length} chapter actions</span>
               <span>{Math.round(progress * 100)}%</span>
             </div>
           </div>
@@ -652,23 +814,31 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               <RotateCcw />
             </Button>
           </div>
-          <button
-            onClick={startTour}
-            className="mt-2 flex h-10 items-center justify-center gap-2 rounded-2xl border border-dashed border-primary/45 text-xs font-semibold text-primary transition hover:border-primary hover:bg-muted"
-          >
-            <Sparkles className="size-3.5" /> One-minute tour <span className="font-normal opacity-65">· no XP</span>
-          </button>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button
+              onClick={startTour}
+              className="flex min-h-10 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-primary/45 px-2 text-[10px] font-semibold text-primary transition hover:border-primary hover:bg-muted"
+            >
+              <Timer className="size-3.5" /> One-minute build
+            </button>
+            <button
+              onClick={previewFinishedBiome}
+              className="flex min-h-10 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#b68b35]/55 px-2 text-[10px] font-semibold text-[#80601f] transition hover:border-[#b68b35] hover:bg-[#fff7dc]"
+            >
+              <Sparkles className="size-3.5" /> Finished preview
+            </button>
+          </div>
 
           <button
             onClick={openWorldLab}
             className="mt-3 rounded-2xl border border-[#9eaf94] bg-[#edf3e8] p-3 text-left transition hover:border-primary hover:bg-[#e7efe1]"
           >
             <span className="flex items-center justify-between gap-3">
-              <span className="flex items-center gap-2 text-xs font-bold text-[#40563d]"><Settings2 className="size-4" /> Open World Lab</span>
-              <span className="rounded-full bg-white/75 px-2 py-1 text-[9px] font-bold uppercase tracking-[0.1em] text-[#63735e]">{WORLD_STREAM_RADII[worldConfig.size]} streamed</span>
+              <span className="flex items-center gap-2 text-xs font-bold text-[#40563d]"><Settings2 className="size-4" /> Open Atlas Lab</span>
+              <span className="rounded-full bg-white/75 px-2 py-1 text-[9px] font-bold uppercase tracking-[0.1em] text-[#63735e]">98m finite map</span>
             </span>
-            <span className="mt-1.5 block text-[10px] leading-4 text-[#687763]">{activeBiome} · {activeLandform} · {worldConfig.camera} view</span>
-            <span className="mt-1 block text-[9px] font-semibold text-primary">{WORLD_COMBINATIONS.toLocaleString()} configurations before seeds</span>
+            <span className="mt-1.5 block text-[10px] leading-4 text-[#687763]">{activeBiome.name} · {worldConfig.camera} view · {worldConfig.time}</span>
+            <span className="mt-1 block text-[9px] font-semibold text-primary">Five persistent towns · ambience stays customizable</span>
           </button>
 
           <div className="mt-7 border-t border-border pt-5">
@@ -710,10 +880,9 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               config={worldConfig}
               foundSecrets={foundSecrets}
               onSecret={revealSecretById}
-              progress={progress}
+              progress={worldBuildProgress}
               running={running}
               seed={worldSeed}
-              worldAge={dashboard?.profile.totalSessions ?? 0}
             />
           </Suspense>
 
@@ -721,26 +890,26 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
 
           <div className="absolute left-4 right-4 top-4 flex items-center justify-between gap-3 sm:left-5 sm:right-5 sm:top-5">
             <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/35 bg-[#f6f2e6]/84 px-3 py-2 shadow-sm backdrop-blur-md sm:px-4">
-              <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#efd079] text-base shadow-sm">{completed ? '🏡' : currentJob.icon}</span>
+              <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#efd079] text-base shadow-sm">{completed ? (tourMode ? '🔭' : '🏡') : currentJob.icon}</span>
               <div className="min-w-0">
-                <p className="truncate text-[10px] font-bold uppercase tracking-[0.15em] text-[#687263]">{completed ? 'World complete' : running ? 'Building now' : 'Next tiny job'}</p>
-                <p className="truncate text-xs font-semibold text-[#344332] sm:text-sm">{completed ? 'Look what your focus made' : currentJob.label}</p>
+                <p className="truncate text-[10px] font-bold uppercase tracking-[0.15em] text-[#687263]">{completed ? (tourMode ? 'Preview mode' : biomeComplete ? 'Town upkeep saved' : 'Chapter added') : running ? (biomeComplete ? `Focusing in finished ${activeBiome.name}` : `Building in ${activeBiome.name}`) : activeBiome.base}</p>
+                <p className="truncate text-xs font-semibold text-[#344332] sm:text-sm">{completed ? (tourMode ? `${activeBiome.name} is fully revealed` : biomeComplete ? 'The finished town remembers this focus time' : `${activeBiome.name} remembers this chapter`) : currentJob.label}</p>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <button
                 onClick={openWorldLab}
                 className="grid size-10 place-items-center rounded-full border border-white/35 bg-[#f6f2e6]/84 text-[#465544] shadow-sm backdrop-blur-md transition hover:bg-[#fffdf6]"
-                aria-label="Open the procedural World Lab"
-                title="World Lab"
+                aria-label="Open the biome atlas lab"
+                title="Biome atlas lab"
               >
                 <Settings2 className="size-4" />
               </button>
               <button
                 onClick={generateNewWorld}
                 className="hidden size-10 items-center justify-center gap-2 rounded-full border border-white/35 bg-[#f6f2e6]/84 text-xs font-semibold text-[#465544] shadow-sm backdrop-blur-md transition hover:bg-[#fffdf6] sm:flex md:w-auto md:px-4"
-                title="Generate a different deterministic world"
-                aria-label={`Generate a new world. Current seed ${worldSeed}`}
+                title="Reshuffle this biome's small deterministic details"
+                aria-label={`Choose a new variation seed. Current seed ${worldSeed}`}
               >
                 <Shuffle className="size-4" /> <span className="hidden md:inline">{worldSeed}</span>
               </button>
@@ -771,11 +940,11 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
             </div>
           )}
 
-          {completed && (
+          {completed && !completionDismissed && (
             <div className="completion-card" aria-live="polite">
               <span className="completion-sunburst" aria-hidden="true" />
-              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6d7969]">Session complete</p>
-              <h1 className="mt-2 text-3xl font-semibold tracking-[-0.055em] text-[#30412f] sm:text-5xl">The world is alive.</h1>
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6d7969]">{tourMode ? 'Preview complete' : 'Session complete'}</p>
+              <h1 className="mt-2 text-3xl font-semibold tracking-[-0.055em] text-[#30412f] sm:text-5xl">{tourMode ? `${activeBiome.name} revealed.` : biomeComplete ? `${activeBiome.name} is complete.` : `${activeBiome.name} grew.`}</h1>
               <p className="mx-auto mt-3 max-w-[42ch] text-sm leading-6 text-[#5b6958]">
                 {tourMode
                   ? 'That was the quick tour. Choose a real focus session when you are ready to earn XP and add it to your year.'
@@ -786,15 +955,20 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
                   <Star className="size-3.5 fill-current" /> +{lastAward.xp} XP · {lastAward.label}
                 </div>
               )}
-              <Button onClick={() => { reset(); begin(duration); }} className="mt-5 h-10 rounded-xl px-5">
-                <Sprout data-icon="inline-start" /> Grow another
-              </Button>
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                <Button onClick={() => setCompletionDismissed(true)} variant="outline" className="h-10 rounded-xl px-5">
+                  <MapIcon data-icon="inline-start" /> {worldBuildProgress >= 0.999 ? 'Explore the finished town' : 'Explore today’s additions'}
+                </Button>
+                <Button onClick={() => { reset(); begin(duration); }} className="h-10 rounded-xl px-5">
+                  <Sprout data-icon="inline-start" /> {biomeComplete ? 'Focus here again' : 'Grow next chapter'}
+                </Button>
+              </div>
             </div>
           )}
 
           <div className="absolute bottom-4 left-4 right-4 rounded-2xl border border-white/25 bg-[#263426]/72 px-3 py-3 text-white shadow-lg backdrop-blur-md sm:bottom-5 sm:left-5 sm:right-5 sm:px-4">
             <div className="flex items-center gap-1" aria-hidden="true">
-              {JOBS.map((job, index) => (
+              {jobs.map((job, index) => (
                 <span
                   key={job.label}
                   className={`h-1.5 min-w-0 flex-1 rounded-full transition-all duration-500 ${index < builtCount ? 'bg-[#f0cb6c]' : index === builtCount ? 'bg-white animate-pulse' : 'bg-white/20'}`}
@@ -802,9 +976,9 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               ))}
             </div>
             <div className="mt-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] text-white/72">
-              <span>Living terrain</span>
-              <span className="flex items-center gap-1"><Hammer className="size-3" /> {builtCount} beats</span>
-              <span>Living world</span>
+              <span>Chapter start</span>
+              <span className="flex items-center gap-1"><Hammer className="size-3" /> {builtCount} actions</span>
+              <span>Chapter complete</span>
             </div>
           </div>
         </div>
@@ -814,7 +988,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary">Your persistent world atlas</p>
-            <h2 className="mt-2 text-3xl font-semibold tracking-[-0.055em] sm:text-5xl">A whole year of generated worlds.</h2>
+            <h2 className="mt-2 text-3xl font-semibold tracking-[-0.055em] sm:text-5xl">A year spent building five places.</h2>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground sm:text-base">
               Every real session is saved to your email account, grows the calendar, earns XP, and unlocks another layer of Pip’s world.
             </p>
@@ -847,7 +1021,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
 
         <div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
-            { icon: <Timer />, label: 'Focus sessions', value: profile?.totalSessions ?? 0, note: 'finished worlds' },
+            { icon: <Timer />, label: 'Focus sessions', value: profile?.totalSessions ?? 0, note: 'saved town chapters' },
             { icon: <CalendarDays />, label: 'Time invested', value: `${((profile?.totalMinutes ?? 0) / 60).toFixed((profile?.totalMinutes ?? 0) >= 600 ? 0 : 1)}h`, note: `${profile?.totalMinutes ?? 0} focused minutes` },
             { icon: <Flame />, label: 'Current streak', value: profile?.streakDays ?? 0, note: `best: ${profile?.longestStreak ?? 0} days` },
             { icon: <Leaf />, label: 'Details created', value: profile?.totalDetails ?? 0, note: `${profile?.unlockedDetails ?? 8} permanent unlocks` },
@@ -916,7 +1090,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-black/20">
                 <div className="h-full rounded-full bg-[#efd173] transition-[width]" style={{ width: `${Math.min(100, ((profile?.xpIntoLevel ?? 0) / (profile?.xpForNextLevel ?? 400)) * 100)}%` }} />
               </div>
-              <p className="mt-6 text-xs leading-5 text-white/65">A normal 25-minute world earns 350 XP. Longer sessions earn more; the one-minute tour is just for looking around.</p>
+              <p className="mt-6 text-xs leading-5 text-white/65">A normal 25-minute focus chapter earns 350 XP. Longer sessions earn more; the one-minute tour is just for looking around.</p>
             </div>
           </article>
         </div>
@@ -982,9 +1156,9 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
         <article className="mt-4 overflow-hidden rounded-[28px] border border-border bg-card p-5 sm:p-6">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">The world keeps expanding</p>
-              <h3 className="mt-1 text-xl font-semibold tracking-[-0.035em]">Your next seven landscape chapters</h3>
-              <p className="mt-2 text-xs leading-5 text-muted-foreground">Levels unlock permanent details—not just badges—so returning actually changes what the valley can become.</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Level-up renderer roadmap</p>
+              <h3 className="mt-1 text-xl font-semibold tracking-[-0.035em]">Seven future landscape rewards</h3>
+              <p className="mt-2 text-xs leading-5 text-muted-foreground">XP and levels are tracked now. These cards are the next visual rewards to connect to the renderer, shown here as an honest roadmap rather than finished content.</p>
             </div>
             <span className="text-xs font-semibold text-primary">Level {profile?.level ?? 1} · {profile?.unlockedDetails ?? 8} details available</span>
           </div>
@@ -999,7 +1173,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
                   </div>
                   <p className="mt-4 text-sm font-semibold">{unlock.name}</p>
                   <p className="mt-1 text-[10px] leading-4 text-muted-foreground">{unlock.detail}</p>
-                  <p className={`mt-4 text-[10px] font-bold ${unlocked ? 'text-primary' : 'text-muted-foreground'}`}>{unlocked ? 'Unlocked in your world' : 'Keep building to unlock'}</p>
+                  <p className={`mt-4 text-[10px] font-bold ${unlocked ? 'text-primary' : 'text-muted-foreground'}`}>{unlocked ? 'Level reached · visual upgrade pending' : 'Planned level milestone'}</p>
                 </div>
               );
             })}
@@ -1009,18 +1183,18 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
         <article className="mt-4 overflow-hidden rounded-[28px] border border-[#9dad95] bg-[#263b31] p-5 text-[#f7f2e4] shadow-[0_22px_60px_rgba(36,56,45,0.16)] sm:p-6">
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#b9cca8]">Procedural World Lab</p>
-              <h3 className="mt-1 text-2xl font-semibold tracking-[-0.045em] sm:text-3xl">One timer. Hundreds of millions of possible places.</h3>
-              <p className="mt-2 max-w-3xl text-xs leading-5 text-[#cbd7c8]">Choose the scale, camera, biome, landform algorithm, settlement story, ecology density, time, weather, and seed. Every selection is deterministic: save the seed and the same world grows back.</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#b9cca8]">The finite world atlas</p>
+              <h3 className="mt-1 text-2xl font-semibold tracking-[-0.045em] sm:text-3xl">Five authored biomes. Five towns that remember you.</h3>
+              <p className="mt-2 max-w-3xl text-xs leading-5 text-[#cbd7c8]">Choose the biome for each timer session. Meadow, alpine, autumn, coastal, and moonlit maps have independent progress, a distinct terrain profile, material palette, ecology colors, atmosphere, and a large staged civic landmark. Each also has one biome-styled, enterable two-storey hero hall.</p>
             </div>
-            <Button onClick={openWorldLab} className="shrink-0 rounded-xl bg-[#f2d16f] text-[#31402f] hover:bg-[#ffe28b]"><Settings2 data-icon="inline-start" /> Configure world</Button>
+            <Button onClick={openWorldLab} className="shrink-0 rounded-xl bg-[#f2d16f] text-[#31402f] hover:bg-[#ffe28b]"><Settings2 data-icon="inline-start" /> Open atlas lab</Button>
           </div>
           <div className="mt-6 grid grid-cols-2 gap-2 lg:grid-cols-4">
             {[
-              { value: '∞', label: 'world coordinates', note: `${WORLD_STREAM_RADII[worldConfig.size]} chunks visible` },
-              { value: WORLD_COMBINATIONS.toLocaleString(), label: 'configurations', note: 'before the seed' },
-              { value: '5', label: 'full biome systems', note: 'not color filters' },
-              { value: '4', label: 'height algorithms', note: 'island to riverlands' },
+              { value: '5', label: 'persistent biome towns', note: 'progresses separately' },
+              { value: '98m', label: 'fixed explorable map', note: 'intentional edges' },
+              { value: '12', label: 'chapters per biome', note: '60 total chapters' },
+              { value: '2', label: 'exploration cameras', note: 'including first person' },
             ].map((stat) => (
               <div key={stat.label} className="rounded-2xl border border-white/12 bg-white/7 p-4">
                 <p className="text-2xl font-semibold tracking-[-0.05em] text-[#f5d779] tabular-nums">{stat.value}</p>
@@ -1029,19 +1203,38 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
               </div>
             ))}
           </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+            {BIOME_ATLAS.map((biome) => {
+              const record = (dashboard?.biomes ?? guestBiomes)[biome.id];
+              const chapters = Math.min(BIOME_COMPLETION_SESSIONS, record.sessions);
+              return (
+                <div key={biome.id} className="rounded-2xl border border-white/12 bg-white/7 p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="grid size-8 place-items-center rounded-xl bg-white/10 text-base" aria-hidden="true">{biome.icon}</span>
+                    <span className="text-[9px] font-bold tabular-nums text-[#f5d779]">{chapters}/{BIOME_COMPLETION_SESSIONS}</span>
+                  </div>
+                  <p className="mt-3 text-[11px] font-bold">{biome.name}</p>
+                  <p className="mt-0.5 text-[8px] leading-3 text-[#aebdad]">{record.sessions} focus sessions · {record.minutes} minutes</p>
+                  <div className="mt-3 h-1 overflow-hidden rounded-full bg-black/25">
+                    <div className="h-full rounded-full bg-[#f2d16f]" style={{ width: `${chapters / BIOME_COMPLETION_SESSIONS * 100}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </article>
 
         <article className="mt-4 rounded-[28px] border border-border bg-card p-5 sm:p-6">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">How detailed is one world?</p>
-              <h3 className="mt-1 text-xl font-semibold tracking-[-0.035em]">Hundreds of tiny build events inside twenty-four story beats.</h3>
-              <p className="mt-2 max-w-3xl text-xs leading-5 text-muted-foreground">A seed creates one continuous landscape from layered noise. Every tree, flower, rock, stepping stone, bridge plank, wall, roof piece, window, lantern, and machine has its own reveal moment. Pip has a full animated 3D body, walks to the next job, and can be explored with WASD or the on-screen controls.</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">How detailed is one town?</p>
+              <h3 className="mt-1 text-xl font-semibold tracking-[-0.035em]">Twenty-four story actions per session; hundreds of reveals across twelve chapters.</h3>
+              <p className="mt-2 max-w-3xl text-xs leading-5 text-muted-foreground">A seed creates one continuous landscape from layered noise. Every tree, flower, rock, stepping stone, bridge plank, wall frame, stair tread, shingle row, window mullion, lantern, and landmark component has its own reveal threshold. Pip has a full animated 3D body, walks toward the next work site, and can be explored with WASD or the on-screen controls.</p>
             </div>
             <Button onClick={() => setDetailsOpen(true)} variant="outline" className="rounded-xl"><MapIcon data-icon="inline-start" /> Open worldbook</Button>
           </div>
           <div className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
-            {JOBS.map((job, index) => (
+            {jobs.map((job, index) => (
               <div key={job.label} className="rounded-2xl border border-border bg-muted/35 p-3">
                 <div className="flex items-center justify-between"><span className="text-lg">{job.icon}</span><span className="text-[9px] font-bold text-muted-foreground">{String(index + 1).padStart(2, '0')}</span></div>
                 <p className="mt-3 text-[11px] font-semibold">{job.label}</p>
@@ -1055,12 +1248,32 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
       <Dialog open={worldLabOpen} onOpenChange={setWorldLabOpen}>
         <DialogContent className="max-h-[92vh] max-w-[1100px] overflow-y-auto rounded-[28px] p-5 sm:p-7">
           <DialogHeader>
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">Procedural World Lab</p>
-            <DialogTitle className="text-2xl font-semibold tracking-[-0.045em] sm:text-4xl">Design the rules. Let the seed invent the place.</DialogTitle>
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">Finite world atlas</p>
+            <DialogTitle className="text-2xl font-semibold tracking-[-0.045em] sm:text-4xl">Choose a home for this session.</DialogTitle>
             <DialogDescription className="max-w-3xl leading-6">
-              These are real generator inputs. Landform changes the elevation equation; biome changes the ecology and atmosphere; settlement changes remote landmarks; density changes object counts; weather adds living particle systems. Applying a world resets only the current timer—not your saved sessions, XP, streak, or yearbook.
+              Each biome is a fixed, hand-directed map with deterministic variation and its own saved town. Changing ambience resets only the current timer—never the biome’s completed chapters, your XP, streak, or yearbook.
             </DialogDescription>
           </DialogHeader>
+
+          <div className="grid gap-2 sm:grid-cols-5" aria-label="Choose an atlas biome">
+            {BIOME_ATLAS.map((biome) => {
+              const selected = worldDraft.biome === biome.id;
+              const progressForBiome = (dashboard?.biomes ?? guestBiomes)[biome.id];
+              return (
+                <button
+                  key={biome.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setWorldDraft(configForBiome(biome.id, worldDraft))}
+                  className={`rounded-2xl border p-3 text-left transition ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-muted/35 hover:border-primary/55 hover:bg-muted'}`}
+                >
+                  <span className="text-xl" aria-hidden="true">{biome.icon}</span>
+                  <span className="mt-2 block text-[10px] font-bold leading-4">{biome.name}</span>
+                  <span className={`mt-1 block text-[8px] leading-3 ${selected ? 'text-primary-foreground/75' : 'text-muted-foreground'}`}>{Math.min(BIOME_COMPLETION_SESSIONS, progressForBiome.sessions)}/12 built · {progressForBiome.sessions} sessions · {biome.base}</span>
+                </button>
+              );
+            })}
+          </div>
 
           <div className="grid gap-3 rounded-2xl border border-[#a9baa0] bg-[#edf3e9] p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
             <label htmlFor="world-seed" className="block">
@@ -1073,12 +1286,12 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
                 className="mt-2 h-11 rounded-xl border-[#a9baa0] bg-white font-mono text-sm uppercase"
                 aria-describedby="seed-help"
               />
-              <span id="seed-help" className="mt-1.5 block text-[9px] leading-4 text-[#70806c]">Share the seed plus these settings to rebuild the same terrain.</span>
+              <span id="seed-help" className="mt-1.5 block text-[9px] leading-4 text-[#70806c]">The seed varies small placements while the selected biome keeps its authored identity and finite boundary.</span>
             </label>
             <div className="grid grid-cols-3 gap-2 text-center sm:min-w-[310px]">
-              <span className="rounded-xl bg-white/80 p-2"><strong className="block text-sm">{WORLD_STREAM_RADII[worldDraft.size]}</strong><small className="text-[8px] uppercase tracking-[0.1em] text-muted-foreground">live chunks</small></span>
-              <span className="rounded-xl bg-white/80 p-2"><strong className="block text-sm">∞</strong><small className="text-[8px] uppercase tracking-[0.1em] text-muted-foreground">walkable world</small></span>
-              <span className="rounded-xl bg-white/80 p-2"><strong className="block text-sm">{WORLD_COMBINATIONS.toLocaleString()}</strong><small className="text-[8px] uppercase tracking-[0.1em] text-muted-foreground">rule sets</small></span>
+              <span className="rounded-xl bg-white/80 p-2"><strong className="block text-sm">98×98m</strong><small className="text-[8px] uppercase tracking-[0.1em] text-muted-foreground">finite map</small></span>
+              <span className="rounded-xl bg-white/80 p-2"><strong className="block text-sm">12</strong><small className="text-[8px] uppercase tracking-[0.1em] text-muted-foreground">town chapters</small></span>
+              <span className="rounded-xl bg-white/80 p-2"><strong className="block text-sm">{WORLD_COMBINATIONS.toLocaleString()}</strong><small className="text-[8px] uppercase tracking-[0.1em] text-muted-foreground">ambience sets</small></span>
             </div>
           </div>
 
@@ -1112,7 +1325,7 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
 
           <DialogFooter className="sticky -bottom-5 mt-1 -mx-5 -mb-5 px-5 sm:-bottom-7 sm:-mx-7 sm:-mb-7 sm:px-7">
             <Button type="button" variant="outline" onClick={surpriseWorldDraft} className="rounded-xl"><Shuffle data-icon="inline-start" /> Surprise me</Button>
-            <Button type="button" onClick={applyWorldDraft} className="rounded-xl"><Sprout data-icon="inline-start" /> Build this world</Button>
+            <Button type="button" onClick={applyWorldDraft} className="rounded-xl"><Sprout data-icon="inline-start" /> Visit this biome</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1123,11 +1336,11 @@ export default function FocusApp({ authConfigured, initialUser, signInPath, sign
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">Pip’s complete construction ledger</p>
             <DialogTitle className="text-2xl font-semibold tracking-[-0.045em] sm:text-3xl">Every minute constructs the simulation.</DialogTitle>
             <DialogDescription className="max-w-2xl leading-6">
-              The timer still has 24 readable story beats, but the renderer uses continuous progress to schedule hundreds of individual build events between them. Pip walks from job to job while trees grow trunk-first, flowers open, bridge planks settle, and cottage pieces arrive separately. Travel in any direction and deterministic terrain chunks stream through the fog with matching edges and normals; the same seed and settings always rebuild the same coordinates.
+              Each session has 24 biome-specific story actions, while the renderer schedules dozens of primitive reveals during that chapter and hundreds across the full town. Pip walks from footing stone to wall frame to stair tread to chair. Every biome remembers twelve visual construction chapters; later focus sessions remain tracked as town upkeep. The map is deliberately finite, so paths, boundaries, town placement, the hero hall interior, and signature landmarks can be composed in detail instead of repeating forever.
             </DialogDescription>
           </DialogHeader>
           <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {JOBS.map((job, index) => (
+            {jobs.map((job, index) => (
               <div key={job.label} className={`rounded-2xl border p-3.5 ${index < builtCount ? 'border-[#b7c8a8] bg-[#eff5e9]' : index === builtCount ? 'border-[#d4ae52] bg-[#fff6d9]' : 'border-border bg-muted/35'}`}>
                 <div className="flex items-center gap-3">
                   <span className="grid size-9 place-items-center rounded-xl bg-card text-lg shadow-sm">{job.icon}</span>
