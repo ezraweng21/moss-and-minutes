@@ -17,8 +17,8 @@ Live deployment: https://moss-and-minutes.ezwhallway.workers.dev
   a SHA-256 hash, plus the account identity and expiry.
 - An email allowlist. If `ALLOWED_EMAILS` is omitted, the private MVP defaults to
   `ezraweng21@gmail.com`.
-- Automatic deploys from the `main` branch via GitHub Actions once the two
-  Cloudflare repository secrets are configured.
+- A manual GitHub Actions deployment workflow that can be switched to automatic
+  `main`-branch deploys after the Cloudflare repository secrets are configured.
 
 ## 1. Install and connect D1
 
@@ -106,8 +106,10 @@ Actions secrets, add:
 - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID.
 
 The workflow in `.github/workflows/deploy.yml` builds, applies pending D1
-migrations, and deploys every push to `main`. Google credentials remain Worker
-secrets in Cloudflare and are not copied to GitHub Actions.
+migrations, and deploys when run manually. After the repository secrets are in
+place, add a `push` trigger for `main` if automatic deployment is preferred.
+Google credentials remain Worker secrets in Cloudflare and are not copied to
+GitHub Actions.
 
 ## Useful commands
 
