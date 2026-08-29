@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "moss-and-minutes",
+  "main": "vinext/server/fetch-handler",
+  "compatibility_date": "2026-05-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "moss-and-minutes",
+      "database_id": "941690e0-b943-41c2-9925-6d0ce2a945fe",
+      "migrations_dir": "./drizzle"
+    }
+  ],
+  "vars": {
+    "ALLOWED_EMAILS": "ezraweng21@gmail.com",
+    "SESSION_TTL_DAYS": "30"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

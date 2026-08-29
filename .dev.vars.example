@@ -1,0 +1,7 @@
+# Copy this file to .dev.vars for local development. Never commit .dev.vars.
+GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com"
+GOOGLE_CLIENT_SECRET="your-google-client-secret"
+ALLOWED_EMAILS="ezraweng21@gmail.com"
+SESSION_TTL_DAYS="30"
+# Optional. Leave unset to derive the origin from each request.
+# APP_ORIGIN="http://localhost:5173"
