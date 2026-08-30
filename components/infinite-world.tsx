@@ -510,13 +510,32 @@ export function InfiniteWorld({
     const mount = mountRef.current;
     if (!mount) return;
 
-    const reduceMotion = window.matchMedia(
-      '(prefers-reduced-motion: reduce)',
-    ).matches;
-    const mobile = window.innerWidth < 760;
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const coarsePointerQuery = window.matchMedia('(pointer: coarse)');
+    let reduceMotion = motionQuery.matches;
+    let buildPieceSignature = '';
+    let buildPieceTransitionFrames = 0;
+    let instanceSignature = '';
+    let instanceTransitionFrames = 0;
+    const mobile =
+      window.innerWidth < 760 ||
+      (coarsePointerQuery.matches && window.innerWidth < 1100);
+    const applyMotionPreference = (reduced: boolean) => {
+      reduceMotion = reduced;
+      setMotionReduced(reduced);
+      buildPieceTransitionFrames = 0;
+      instanceTransitionFrames = 0;
+      if (reduced) {
+        dayCycleAutoRef.current = false;
+        setDayCycleAuto(false);
+      }
+    };
+    const onMotionPreferenceChange = (event: MediaQueryListEvent) => {
+      applyMotionPreference(event.matches);
+    };
+    motionQuery.addEventListener('change', onMotionPreferenceChange);
     const motionPreferenceTimer = window.setTimeout(() => {
-      setMotionReduced(reduceMotion);
-      if (reduceMotion) setDayCycleAuto(false);
+      applyMotionPreference(motionQuery.matches);
     }, 0);
     if (reduceMotion) dayCycleAutoRef.current = false;
     const palette = PALETTES[config.biome];
@@ -1001,6 +1020,7 @@ export function InfiniteWorld({
       antialias: true,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: true,
+      stencil: false,
     });
     renderer.setPixelRatio(
       Math.min(window.devicePixelRatio, mobile ? 1.5 : 1.8),
@@ -1010,6 +1030,7 @@ export function InfiniteWorld({
     renderer.toneMappingExposure = config.time === 'night' ? 1.08 : 1.02;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
     renderer.domElement.setAttribute('role', 'img');
     renderer.domElement.setAttribute(
       'aria-label',
@@ -1059,6 +1080,7 @@ export function InfiniteWorld({
     sun.shadow.camera.near = 2;
     sun.shadow.camera.far = 150;
     sun.shadow.bias = -0.0002;
+    sun.shadow.normalBias = mobile ? 0.035 : 0.025;
     scene.add(sun, sun.target);
 
     function createMaterialKit(biomePalette: Palette) {
@@ -2009,15 +2031,35 @@ export function InfiniteWorld({
       scene.add(object);
       const baseScale = object.scale.clone();
       const basePosition = object.position.clone();
-      object.scale.setScalar(0.001);
-      object.position.y -= 0.22;
+      const replay = replayProgressRef.current;
+      const initialBuildProgress = THREE.MathUtils.clamp(
+        replay ??
+          (biome
+            ? (progressByBiomeRef.current[biome] ?? 0)
+            : Math.max(
+                progressRef.current,
+                ...Object.values(progressByBiomeRef.current),
+              )),
+        0,
+        1,
+      );
+      const initialPieceProgress = smoothstep(
+        revealAt,
+        revealAt + 0.018,
+        initialBuildProgress,
+      );
+      object.scale
+        .copy(baseScale)
+        .multiplyScalar(Math.max(0.001, initialPieceProgress));
+      object.position.y -= (1 - initialPieceProgress) * 0.22;
+      object.visible = initialPieceProgress > 0.002;
       buildPieces.push({
         basePosition,
         baseScale,
         biome,
         focus: focus?.clone() ?? basePosition.clone(),
         object,
-        progress: completedRef.current ? 1 : 0,
+        progress: initialPieceProgress,
         revealAt,
       });
       return object;
@@ -5803,13 +5845,32 @@ export function InfiniteWorld({
       );
     });
 
+    // Residents share a small geometry kit. This keeps all thirty authored
+    // townsfolk visually readable without uploading duplicate geometry for
+    // every unlocked character.
+    const residentTorsoGeometry = new THREE.CylinderGeometry(
+      0.18,
+      0.24,
+      0.62,
+      8,
+    );
+    const residentHeadGeometry = new THREE.SphereGeometry(0.2, 10, 8);
+    const residentHatGeometry = new THREE.ConeGeometry(0.27, 0.3, 8);
+    const residentLimbGeometry = new THREE.CylinderGeometry(
+      0.045,
+      0.055,
+      0.5,
+      6,
+    );
+    const residentEyeGeometry = new THREE.SphereGeometry(0.022, 6, 5);
+    const residentPackGeometry = new THREE.BoxGeometry(0.3, 0.38, 0.15);
     const residentDefinitions: Array<{
       biome: BiomeId;
       id: string;
       name: string;
       role: string;
-      ox: number;
-      oz: number;
+      routeAngle: number;
+      routeRadius: number;
       unlockStage: number;
     }> = BIOME_ATLAS.flatMap(({ id: biome }, biomeIndex) =>
       LIVING_TOWNS[biome].residents.map((resident, residentIndex) => {
@@ -5817,14 +5878,13 @@ export function InfiniteWorld({
           (biomeIndex / BIOME_ATLAS.length) * Math.PI * 2 +
           residentIndex * 2.08 +
           0.4;
-        const radius = 5.3 + residentIndex * 1.35;
         return {
           biome,
           id: resident.id,
           name: resident.name,
           role: resident.role,
-          ox: Math.cos(routeAngle) * radius,
-          oz: Math.sin(routeAngle) * (radius * 0.8),
+          routeAngle,
+          routeRadius: 10.2 + residentIndex * 1.4,
           unlockStage: resident.unlockStage,
         };
       }),
@@ -5838,28 +5898,37 @@ export function InfiniteWorld({
       );
       root.add(
         mesh(
-          new THREE.CylinderGeometry(0.18, 0.24, 0.62, 8),
+          residentTorsoGeometry,
           index % 3 === 0 ? kit.gold : index % 3 === 1 ? kit.teal : kit.red,
           [0, 0.66, 0],
         ),
       );
-      root.add(
-        mesh(new THREE.SphereGeometry(0.2, 10, 8), kit.skin, [0, 1.08, 0]),
-      );
+      root.add(mesh(residentHeadGeometry, kit.skin, [0, 1.08, 0]));
       const hat = mesh(
-        new THREE.ConeGeometry(0.27, 0.3, 8),
+        residentHatGeometry,
         index % 2 ? kit.green : kit.violet,
         [0, 1.34, 0],
       );
       root.add(hat);
       for (const dx of [-0.13, 0.13])
+        root.add(mesh(residentLimbGeometry, kit.darkWood, [dx, 0.25, 0]));
+      for (const dx of [-0.25, 0.25]) {
+        const arm = mesh(residentLimbGeometry, kit.skin, [dx, 0.66, 0]);
+        arm.scale.y = 0.78;
+        arm.rotation.z = dx < 0 ? -0.13 : 0.13;
+        root.add(arm);
+      }
+      for (const dx of [-0.075, 0.075])
         root.add(
-          mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.5, 6), kit.darkWood, [
-            dx,
-            0.25,
-            0,
-          ]),
+          mesh(residentEyeGeometry, kit.darkWood, [dx, 1.1, 0.185], false),
         );
+      const pack = mesh(
+        residentPackGeometry,
+        index % 2 ? kit.bark : kit.copper,
+        [0, 0.69, -0.19],
+      );
+      pack.rotation.z = (hash01(rootSeed, 'resident-pack', index) - 0.5) * 0.1;
+      root.add(pack);
       const label = makeProximityLabel(
         resident.name,
         resident.role,
@@ -5868,15 +5937,20 @@ export function InfiniteWorld({
       const labelObject = new CSS2DObject(label);
       labelObject.position.set(0, 1.72, 0);
       root.add(labelObject);
-      const routeOffsets: Array<[number, number]> = [
-        [resident.ox, resident.oz],
-        [resident.ox * -0.35 + 7, resident.oz * 0.42 - 5],
-        [resident.ox * 0.28 - 8, resident.oz * -0.55 + 4],
-        [resident.ox * 0.7 + 2, resident.oz * -0.75 - 2],
-      ];
-      const route = routeOffsets.map(
-        ([dx, dz]) => new THREE.Vector3(center.x + dx, 0, center.z + dz),
-      );
+      // An eight-stop perimeter walk keeps routines out of signature
+      // buildings while still circulating residents through the district.
+      const route = Array.from({ length: 8 }, (_, routeIndex) => {
+        const angle = resident.routeAngle + (routeIndex / 8) * Math.PI * 2;
+        const radius =
+          resident.routeRadius +
+          (hash01(rootSeed, resident.id, 'route-radius', routeIndex) - 0.5) *
+            1.1;
+        return new THREE.Vector3(
+          center.x + Math.cos(angle) * radius,
+          0,
+          center.z + Math.sin(angle) * radius * 0.82,
+        );
+      });
       route.forEach((point) => {
         point.y = landmarkGround(point.x, point.z);
       });
@@ -6565,11 +6639,32 @@ export function InfiniteWorld({
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement;
+      const hasInteractiveFocus = Boolean(
+        target?.closest(
+          'button, a, [role="button"], [role="dialog"], [role="menu"], [role="menuitem"]',
+        ),
+      );
+      const modalOpen = Boolean(
+        document.querySelector('[data-slot="dialog-content"]'),
+      );
       if (event.key === 'Shift') {
-        if (!isTyping || !value) shiftRunning = value;
+        if (!value) shiftRunning = false;
+        else if (
+          !event.defaultPrevented &&
+          !isTyping &&
+          !hasInteractiveFocus &&
+          !modalOpen
+        )
+          shiftRunning = true;
         return;
       }
-      if (isTyping) return;
+      if (
+        event.defaultPrevented ||
+        isTyping ||
+        hasInteractiveFocus ||
+        modalOpen
+      )
+        return;
       if (
         event.key === 'Escape' &&
         value &&
@@ -6625,10 +6720,12 @@ export function InfiniteWorld({
       button.addEventListener('pointerdown', start);
       button.addEventListener('pointerup', stop);
       button.addEventListener('pointercancel', stop);
+      button.addEventListener('lostpointercapture', stop);
       dpadCleanups.push(() => {
         button.removeEventListener('pointerdown', start);
         button.removeEventListener('pointerup', stop);
         button.removeEventListener('pointercancel', stop);
+        button.removeEventListener('lostpointercapture', stop);
       });
     });
 
@@ -6689,9 +6786,15 @@ export function InfiniteWorld({
       return hit?.object.userData.secretId as string | undefined;
     }
     function onPointerDown(event: PointerEvent) {
+      if (!event.isPrimary || event.button !== 0) return;
       pointerDown = [event.clientX, event.clientY];
       if (viewModeRef.current !== 'first') return;
       setHoveredSecret(null);
+      if (photoModeRef.current) {
+        lookPointer = [event.clientX, event.clientY];
+        renderer.domElement.setPointerCapture(event.pointerId);
+        return;
+      }
       if (
         event.pointerType === 'mouse' &&
         supportsPointerLock &&
@@ -6763,6 +6866,15 @@ export function InfiniteWorld({
     document.addEventListener('mousemove', onLockedMouseMove);
     document.addEventListener('pointerlockchange', onPointerLockChange);
     document.addEventListener('pointerlockerror', onPointerLockError);
+    const onVisibilityChange = () => {
+      if (!document.hidden) return;
+      onWindowBlur();
+      pointerDown = null;
+      lookPointer = null;
+      if (document.pointerLockElement === renderer.domElement)
+        document.exitPointerLock();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     function queueFixedMap() {
       chunkQueue.length = 0;
@@ -6817,8 +6929,6 @@ export function InfiniteWorld({
     let elapsed = 0;
     let lastFrameAt = performance.now();
     let frame = 0;
-    let instanceSignature = '';
-    let instanceTransitionFrames = 0;
     const terrainWeatherTint = new THREE.Color('#ffffff');
     const terrainWetTint = new THREE.Color('#91aaa2');
     const terrainHeatTint = new THREE.Color('#e2b36f');
@@ -7065,7 +7175,21 @@ export function InfiniteWorld({
     ) {
       // The finite terrain visibly falls into the surrounding water; stop Pip at
       // that shoreline instead of relying on an unexplained square map clamp.
-      return heightAt(x, z) >= 0.08 && !collidesAt(x, z, feetY, buildProgress);
+      const nextGround = heightAt(x, z);
+      if (nextGround < 0.08) return false;
+      // Sample terrain-to-terrain height rather than Pip's damped visual Y so
+      // steep cliff faces cannot be climbed simply by running into them. The
+      // authored indoor stairs use their own floor interpolation and therefore
+      // remain fully walkable.
+      if (!insideHeroHouse && !activeDistrictInterior) {
+        const currentGround = heightAt(
+          pip.root.position.x,
+          pip.root.position.z,
+        );
+        const terrainStep = nextGround - currentGround;
+        if (terrainStep > 0.72 || terrainStep < -1.15) return false;
+      }
+      return !collidesAt(x, z, feetY, buildProgress);
     }
 
     function updateInstances(delta: number) {
@@ -7077,12 +7201,14 @@ export function InfiniteWorld({
           datum.revealAt + 0.016,
           ecologyProgress,
         );
-        const trunkAmount = THREE.MathUtils.damp(
-          Number(trunkMesh.userData[`p${index}`] ?? 0),
-          amount,
-          fast,
-          delta,
-        );
+        const trunkAmount = reduceMotion
+          ? amount
+          : THREE.MathUtils.damp(
+              Number(trunkMesh.userData[`p${index}`] ?? 0),
+              amount,
+              fast,
+              delta,
+            );
         trunkMesh.userData[`p${index}`] = trunkAmount;
         const lowerAmount = smoothstep(0.2, 0.76, trunkAmount);
         const upperAmount = smoothstep(0.48, 1, trunkAmount);
@@ -7358,6 +7484,7 @@ export function InfiniteWorld({
       terrainWeatherTint.lerp(terrainHeatTint, rememberedWeather.heat * 0.16);
       terrainWeatherTint.lerp(terrainWetTint, rememberedWeather.rain * 0.18);
       terrainWeatherTint.lerp(terrainSnowTint, rememberedWeather.snow * 0.2);
+      const terrainMaterialSignature = `${rememberedWeather.heat.toFixed(3)}:${rememberedWeather.rain.toFixed(3)}:${rememberedWeather.snow.toFixed(3)}`;
 
       if (chunkQueue.length > 0 && frame % 2 === 0) {
         const next = chunkQueue.shift();
@@ -7372,44 +7499,66 @@ export function InfiniteWorld({
           1,
           (now - chunk.createdAt) / (reduceMotion ? 1 : 520),
         );
-        const fade = smoothstep(0, 1, age);
-        chunk.material.opacity = fade;
-        chunk.material.color.copy(terrainWeatherTint);
-        chunk.material.roughness = THREE.MathUtils.lerp(
-          0.97,
-          0.63,
-          rememberedWeather.rain * 0.65,
-        );
-        chunk.material.metalness = rememberedWeather.rain * 0.055;
-        chunk.group.position.y = -0.18 * (1 - fade);
+        if (age < 1) {
+          const fade = smoothstep(0, 1, age);
+          chunk.material.opacity = fade;
+          chunk.group.position.y = -0.18 * (1 - fade);
+        } else if (chunk.material.transparent) {
+          chunk.material.opacity = 1;
+          chunk.material.transparent = false;
+          chunk.material.needsUpdate = true;
+          chunk.group.position.y = 0;
+        }
+        if (
+          chunk.material.userData.weatherSignature !== terrainMaterialSignature
+        ) {
+          chunk.material.userData.weatherSignature = terrainMaterialSignature;
+          chunk.material.color.copy(terrainWeatherTint);
+          chunk.material.roughness = THREE.MathUtils.lerp(
+            0.97,
+            0.63,
+            rememberedWeather.rain * 0.65,
+          );
+          chunk.material.metalness = rememberedWeather.rain * 0.055;
+        }
       }
       if (frame % 30 === 0) syncDecorations();
 
-      buildPieces.forEach((piece) => {
-        const pieceBuildProgress = piece.biome
-          ? progressForBiome(piece.biome)
-          : globalBuildProgress;
-        const target = smoothstep(
-          piece.revealAt,
-          piece.revealAt + 0.018,
-          pieceBuildProgress,
-        );
-        piece.progress = THREE.MathUtils.damp(
-          piece.progress,
-          target,
-          reduceMotion ? 80 : 7.5,
-          delta,
-        );
-        piece.object.visible = piece.progress > 0.002;
-        piece.object.scale
-          .copy(piece.baseScale)
-          .multiplyScalar(Math.max(0.001, piece.progress));
-        piece.object.position.copy(piece.basePosition);
-        piece.object.position.y -= (1 - piece.progress) * 0.22;
-      });
-      const nextInstanceSignature = [
+      const nextBuildPieceSignature = [
         Math.round(buildProgress * 1000),
         ...BIOME_ATLAS.map(({ id }) => Math.round(progressForBiome(id) * 1000)),
+      ].join(':');
+      if (nextBuildPieceSignature !== buildPieceSignature) {
+        buildPieceSignature = nextBuildPieceSignature;
+        buildPieceTransitionFrames = 0;
+      }
+      if (
+        buildPieceTransitionFrames < (reduceMotion ? 1 : 90) ||
+        frame % 180 === 0
+      ) {
+        buildPieces.forEach((piece) => {
+          const pieceBuildProgress = piece.biome
+            ? progressForBiome(piece.biome)
+            : globalBuildProgress;
+          const target = smoothstep(
+            piece.revealAt,
+            piece.revealAt + 0.018,
+            pieceBuildProgress,
+          );
+          piece.progress = reduceMotion
+            ? target
+            : THREE.MathUtils.damp(piece.progress, target, 7.5, delta);
+          piece.object.visible = piece.progress > 0.002;
+          piece.object.scale
+            .copy(piece.baseScale)
+            .multiplyScalar(Math.max(0.001, piece.progress));
+          piece.object.position.copy(piece.basePosition);
+          piece.object.position.y -= (1 - piece.progress) * 0.22;
+        });
+        buildPieceTransitionFrames += 1;
+      }
+      const nextInstanceSignature = [
+        nextBuildPieceSignature,
         Math.round(rememberedWeather.rain * 100),
         Math.round(rememberedWeather.snow * 100),
       ].join(':');
@@ -7585,7 +7734,7 @@ export function InfiniteWorld({
       );
       const transitMoving = updateTransit(now);
       const speed = transitMoving ? 4.8 : Math.hypot(velocity.x, velocity.z);
-      if (speed > 0.05) {
+      if (!transitMoving && speed > 0.05) {
         const targetYaw = Math.atan2(velocity.x, velocity.z);
         let difference = targetYaw - pip.root.rotation.y;
         difference = Math.atan2(Math.sin(difference), Math.cos(difference));
@@ -7711,15 +7860,18 @@ export function InfiniteWorld({
       labelRenderer.domElement.style.display = photoActive ? 'none' : 'block';
       if (currentViewMode !== previousViewMode) {
         if (currentViewMode === 'first') {
-          firstYaw = pip.root.rotation.y;
+          // Three.js cameras look down local -Z while Pip's modeled face looks
+          // down local +Z. Offset by PI so first person begins in the same
+          // direction Pip was visibly facing.
+          firstYaw = pip.root.rotation.y + Math.PI;
           firstPitch = -0.08;
         } else {
           if (document.pointerLockElement === renderer.domElement)
             document.exitPointerLock();
           camera.position.set(
-            pip.root.position.x - Math.sin(firstYaw) * 8.5,
+            pip.root.position.x + Math.sin(firstYaw) * 8.5,
             pip.root.position.y + 5.4,
-            pip.root.position.z - Math.cos(firstYaw) * 8.5,
+            pip.root.position.z + Math.cos(firstYaw) * 8.5,
           );
           controls.target.set(
             pip.root.position.x,
@@ -7801,8 +7953,13 @@ export function InfiniteWorld({
         onPlayerLocationChangeRef.current?.(playerLocationSnapshot());
       }
       if (controls.enabled) controls.update();
+      if (
+        frame % (mobile ? 12 : 4) === 0 ||
+        buildPieceTransitionFrames < (reduceMotion ? 1 : 90)
+      )
+        renderer.shadowMap.needsUpdate = true;
       renderer.render(scene, camera);
-      labelRenderer.render(scene, camera);
+      if (!mobile) labelRenderer.render(scene, camera);
       if (frame % 45 === 0) {
         const locationSnapshot = playerLocationSnapshot();
         const nextPhaseLabel =
@@ -7832,6 +7989,7 @@ export function InfiniteWorld({
 
     return () => {
       window.clearTimeout(motionPreferenceTimer);
+      motionQuery.removeEventListener('change', onMotionPreferenceChange);
       resizeObserver.disconnect();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -7843,10 +8001,13 @@ export function InfiniteWorld({
       document.removeEventListener('mousemove', onLockedMouseMove);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('pointerlockerror', onPointerLockError);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
       dpadCleanups.forEach((cleanup) => cleanup());
+      if (lastNearbyResidentId !== null)
+        onNearbyResidentChangeRef.current?.(null);
       controls.dispose();
       scene.traverse((object) => {
         if (
@@ -7861,7 +8022,10 @@ export function InfiniteWorld({
           : [object.material];
         objectMaterials.forEach((material) => material.dispose());
       });
+      scene.clear();
+      renderer.renderLists.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       renderer.domElement.remove();
       labelRenderer.domElement.remove();
       setMouseCaptured(false);
@@ -7938,7 +8102,7 @@ export function InfiniteWorld({
                   : 'Click world to capture mouse'}
             </output>
           )}
-          <div className="pointer-events-none absolute bottom-[86px] left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/35 bg-[#263426]/72 px-3 py-1.5 text-[9px] font-bold uppercase tracking-[0.13em] text-white/85 shadow-lg backdrop-blur-md sm:text-[10px]">
+          <div className="pointer-events-none absolute bottom-[86px] left-1/2 z-20 w-max max-w-[calc(100%_-_1rem)] -translate-x-1/2 whitespace-normal rounded-full border border-white/35 bg-[#263426]/72 px-3 py-1.5 text-center text-[9px] font-bold uppercase leading-4 tracking-[0.13em] text-white/85 shadow-lg backdrop-blur-md sm:whitespace-nowrap sm:text-[10px]">
             {hoveredSecret
               ? foundSecrets.includes(hoveredSecret)
                 ? 'Oddity rediscovered · click it'

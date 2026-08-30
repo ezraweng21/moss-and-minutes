@@ -276,7 +276,7 @@ function PanelHeading({
 }) {
   return (
     <header className="max-w-3xl">
-      <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">
+      <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-primary">
         {eyebrow}
       </p>
       <h3 className="mt-1 text-balance text-2xl font-semibold tracking-[-0.04em] text-foreground sm:text-3xl">
@@ -316,7 +316,7 @@ function SystemMeter({
               {percentage}%
             </span>
           </div>
-          <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
+          <p className="mt-0.5 text-[11px] leading-[1.45] text-muted-foreground">
             {definition.detail}
           </p>
         </div>
@@ -450,7 +450,7 @@ export function WorldSystemsPanel({
           value: state.cofocusEnabled
             ? 'Local spirits on'
             : 'Local spirits off',
-          detail: 'A simulated ambient layer, never real presence.',
+          detail: 'Optional game characters for atmosphere—not live users.',
         },
       ] as const;
       return (
@@ -458,7 +458,7 @@ export function WorldSystemsPanel({
           <PanelHeading
             eyebrow="World Systems"
             title="One Console for the Living World"
-            description="Review the persistent systems around the continent, then open a section to change only the layer you intend. Residents and ambient spirits are local simulation features, not real users."
+            description="Review the persistent systems around the continent, then open a section to change only the layer you want. Residents and ambient spirits are game characters, not live users."
           />
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -479,7 +479,7 @@ export function WorldSystemsPanel({
                   </span>
                 </div>
                 <h4 className="mt-4 text-xs font-semibold">{stat.label}</h4>
-                <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
+                <p className="mt-1 text-[11px] leading-[1.45] text-muted-foreground">
                   {stat.detail}
                 </p>
               </article>
@@ -501,9 +501,9 @@ export function WorldSystemsPanel({
                   </h4>
                   <p className="mt-1 text-xs leading-5 text-[#667362]">
                     Season, weather memory, wildlife sightings, decorations, and
-                    the co-focus preference come from the supplied world state.
-                    Transit and Studio controls remain live parent-controlled
-                    systems.
+                    your Co-Focus preference stay with this world. Transit and
+                    Studio controls change what you see without changing the
+                    focus timer.
                   </p>
                 </div>
               </div>
@@ -513,7 +513,7 @@ export function WorldSystemsPanel({
                     <span className="block text-base font-semibold tabular-nums text-[#344332]">
                       {boundedPercentage(state.weatherMemory[meter.id])}%
                     </span>
-                    <span className="mt-0.5 block text-[8px] font-bold uppercase tracking-[0.1em] text-[#71806d]">
+                    <span className="mt-0.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-[#667362]">
                       {meter.id}
                     </span>
                   </div>
@@ -523,7 +523,7 @@ export function WorldSystemsPanel({
 
             <article className="rounded-2xl border border-border bg-card p-5">
               <h4 className="text-sm font-semibold">Open a System</h4>
-              <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
+              <p className="mt-1 text-[11px] leading-[1.45] text-muted-foreground">
                 Jump directly to a focused control surface.
               </p>
               <div className="mt-4 grid grid-cols-2 gap-2">
@@ -535,7 +535,7 @@ export function WorldSystemsPanel({
                         key={tab.id}
                         type="button"
                         onClick={() => setActiveTab(tab.id)}
-                        className={`${NATIVE_CONTROL_CLASS} flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-border bg-background px-3 text-left text-[10px] font-semibold hover:border-primary/50 hover:bg-muted`}
+                        className={`${NATIVE_CONTROL_CLASS} flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-border bg-background px-3 text-left text-[11px] font-semibold hover:border-primary/50 hover:bg-muted`}
                       >
                         <Icon
                           className="size-3.5 shrink-0 text-primary"
@@ -559,7 +559,7 @@ export function WorldSystemsPanel({
           <PanelHeading
             eyebrow="Seasons & Weather"
             title="Choose the Continent’s Seasonal Layer"
-            description="The selected season changes the authored ecology layer. Weather memory records accumulated rain, snow, and heat in the persistent world state."
+            description="The selected season changes the continent’s colors and habitat details. Weather memory records the rain, snow, and heat accumulated through completed sessions."
           />
 
           <div
@@ -583,7 +583,7 @@ export function WorldSystemsPanel({
                     {season.label}
                   </span>
                   <span
-                    className={`mt-1 block text-[10px] leading-4 ${selected ? 'text-primary-foreground/75' : 'text-muted-foreground'}`}
+                    className={`mt-1 block text-[11px] leading-[1.45] ${selected ? 'text-primary-foreground/85' : 'text-muted-foreground'}`}
                   >
                     {season.detail}
                   </span>
@@ -598,12 +598,13 @@ export function WorldSystemsPanel({
                 <h4 className="text-sm font-semibold">
                   Persisted Weather Memory
                 </h4>
-                <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
-                  Completed sessions update these bounded 0–100 meters.
+                <p className="mt-1 text-[11px] leading-[1.45] text-muted-foreground">
+                  Completed sessions gradually change these saved 0–100% climate
+                  memories.
                 </p>
               </div>
               <span
-                className="rounded-full bg-muted px-3 py-1.5 text-[10px] font-semibold text-muted-foreground"
+                className="rounded-full bg-muted px-3 py-1.5 text-[11px] font-semibold text-muted-foreground"
                 aria-live="polite"
               >
                 {activeSeason.icon} {activeSeason.label} active
@@ -628,8 +629,8 @@ export function WorldSystemsPanel({
         <div className="space-y-6">
           <PanelHeading
             eyebrow="Residents"
-            title="10 Named Local Routine Simulations"
-            description="These are authored simulation schedules for worldbuilding. They are not accounts, live players, or evidence that another person is present."
+            title="One Ambient Guide for Every District"
+            description="This overview spotlights 10 authored daily routines—one in each biome. Open Living Town for the full resident roster, bonds, and quests. These are game characters, not live users."
           />
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {RESIDENTS.map((resident) => {
@@ -654,12 +655,12 @@ export function WorldSystemsPanel({
                       <h4 className="truncate text-sm font-semibold">
                         {resident.name}
                       </h4>
-                      <p className="truncate text-[10px] font-semibold text-primary">
+                      <p className="text-[11px] font-semibold leading-[1.4] text-primary">
                         {resident.role} · {biome.name}
                       </p>
                     </div>
-                    <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[8px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
-                      Simulated
+                    <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[10px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
+                      Character
                     </span>
                   </div>
                   <div className="mt-4 flex items-start gap-2 rounded-xl bg-muted/55 p-3">
@@ -667,7 +668,7 @@ export function WorldSystemsPanel({
                       className="mt-0.5 size-3.5 shrink-0 text-primary"
                       aria-hidden="true"
                     />
-                    <p className="text-[10px] leading-4 text-muted-foreground">
+                    <p className="text-[11px] leading-[1.5] text-muted-foreground">
                       {resident.routine}
                     </p>
                   </div>
@@ -696,7 +697,7 @@ export function WorldSystemsPanel({
                 <h4 className="text-sm font-semibold text-[#344332]">
                   Field Guide Completion
                 </h4>
-                <p className="mt-0.5 text-[10px] text-[#6b7867]">
+                <p className="mt-0.5 text-[11px] text-[#61705e]">
                   Explore districts to record sightings.
                 </p>
               </div>
@@ -744,7 +745,7 @@ export function WorldSystemsPanel({
                       <div className="flex items-start justify-between gap-2">
                         <h4 className="text-sm font-semibold">{animal.name}</h4>
                         <span
-                          className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[8px] font-bold uppercase tracking-[0.08em] ${seen ? 'bg-[#e3f0dc] text-[#46603d]' : 'bg-muted text-muted-foreground'}`}
+                          className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-[0.06em] ${seen ? 'bg-[#e3f0dc] text-[#46603d]' : 'bg-muted text-muted-foreground'}`}
                         >
                           {seen ? (
                             <Check className="size-3" aria-hidden="true" />
@@ -758,14 +759,14 @@ export function WorldSystemsPanel({
                         </span>
                       </div>
                       <p
-                        className="mt-0.5 text-[9px] font-semibold"
+                        className="mt-0.5 text-[11px] font-semibold leading-[1.4]"
                         style={{ color: biome.accent }}
                       >
                         {biome.name}
                       </p>
                     </div>
                   </div>
-                  <p className="mt-3 text-[10px] leading-4 text-muted-foreground">
+                  <p className="mt-3 text-[11px] leading-[1.5] text-muted-foreground">
                     {seen
                       ? animal.detail
                       : `Not recorded yet. Explore ${biome.name} and look carefully.`}
@@ -783,8 +784,8 @@ export function WorldSystemsPanel({
         <div className="space-y-6">
           <PanelHeading
             eyebrow="Transit"
-            title="Ride the Authored Routes Between Districts"
-            description="Each route invokes the world transit system. All route controls stay safely locked until the current ride finishes."
+            title="Travel Between Districts"
+            description="Choose a route to carry Pip across the continent. Other route buttons stay unavailable until the current ride finishes."
           />
           <p
             className="rounded-xl border border-border bg-muted/45 px-4 py-3 text-xs font-medium text-muted-foreground"
@@ -813,13 +814,13 @@ export function WorldSystemsPanel({
                     </span>
                     <div className="min-w-0 flex-1">
                       <h4 className="text-sm font-semibold">{route.name}</h4>
-                      <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
+                      <p className="mt-1 text-[11px] leading-[1.5] text-muted-foreground">
                         {route.detail}
                       </p>
                     </div>
                   </div>
                   <div className="mt-4 flex flex-col gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="flex min-w-0 items-center gap-2 text-[10px] font-semibold text-muted-foreground">
+                    <p className="flex min-w-0 items-center gap-2 text-[11px] font-semibold text-muted-foreground">
                       <span className="truncate">
                         {from.icon} {from.name}
                       </span>
@@ -880,7 +881,7 @@ export function WorldSystemsPanel({
                     <h4 className="truncate text-sm font-semibold text-[#344332]">
                       {expandedPlot ? 'Expanded Plot' : 'Starter Plot'}
                     </h4>
-                    <p className="truncate text-[10px] text-[#6b7867]">
+                    <p className="truncate text-[11px] text-[#61705e]">
                       {selectedBiomeDefinition.name}
                     </p>
                   </div>
@@ -891,7 +892,7 @@ export function WorldSystemsPanel({
               </div>
             </article>
             <p
-              className="rounded-xl border border-border bg-card px-4 py-3 text-center text-[10px] font-semibold text-muted-foreground"
+              className="rounded-xl border border-border bg-card px-4 py-3 text-center text-[11px] font-semibold text-muted-foreground"
               aria-live="polite"
             >
               {plotFull
@@ -926,7 +927,7 @@ export function WorldSystemsPanel({
                   <span className="mt-3 block text-xs font-semibold">
                     {decoration.label}
                   </span>
-                  <span className="mt-1 block text-[10px] leading-4 text-muted-foreground">
+                  <span className="mt-1 block text-[11px] leading-[1.5] text-muted-foreground">
                     {decoration.detail}
                   </span>
                 </button>
@@ -938,7 +939,7 @@ export function WorldSystemsPanel({
             <div className="flex flex-wrap items-end justify-between gap-2">
               <h4 className="text-sm font-semibold">Placed in This District</h4>
               <p
-                className="text-[10px] text-muted-foreground"
+                className="text-[11px] text-muted-foreground"
                 aria-live="polite"
               >
                 {pendingRemoval
@@ -955,7 +956,7 @@ export function WorldSystemsPanel({
                 <p className="mt-2 text-xs font-semibold">
                   No Props Placed Yet
                 </p>
-                <p className="mt-1 text-[10px] text-muted-foreground">
+                <p className="mt-1 text-[11px] text-muted-foreground">
                   Choose a prop above to fill the first plot slot.
                 </p>
               </div>
@@ -982,7 +983,7 @@ export function WorldSystemsPanel({
                         <p className="truncate text-xs font-semibold">
                           {label}
                         </p>
-                        <p className="mt-0.5 text-[9px] font-medium tabular-nums text-muted-foreground">
+                        <p className="mt-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
                           Plot slot {placement.slot + 1}
                         </p>
                       </div>
@@ -1026,12 +1027,12 @@ export function WorldSystemsPanel({
           <PanelHeading
             eyebrow="Studio"
             title="Frame the World & Replay Its Construction"
-            description="Photo Mode and build replay are controlled preview tools. Replay changes the visible build position without changing saved construction progress."
+            description="Photo Mode clears the view for screenshots. Build Replay lets you revisit construction without changing saved progress."
           />
 
           <label
             htmlFor={photoModeId}
-            className={`${NATIVE_CONTROL_CLASS} flex min-h-16 cursor-pointer items-center gap-4 rounded-2xl border border-border bg-card p-4 hover:border-primary/55 hover:bg-muted/45 focus-within:border-primary`}
+            className={`${NATIVE_CONTROL_CLASS} flex min-h-16 cursor-pointer items-center gap-4 rounded-2xl border border-border bg-card p-4 hover:border-primary/55 hover:bg-muted/45 focus-within:border-primary focus-within:ring-3 focus-within:ring-ring/50`}
           >
             <span
               className="grid size-11 shrink-0 place-items-center rounded-2xl bg-muted text-primary"
@@ -1047,9 +1048,9 @@ export function WorldSystemsPanel({
               <span className="block text-sm font-semibold">Photo Mode</span>
               <span
                 id={photoModeHelpId}
-                className="mt-1 block text-[10px] leading-4 text-muted-foreground"
+                className="mt-1 block text-[11px] leading-[1.5] text-muted-foreground"
               >
-                Let the parent world hide interface chrome for a clean view.
+                Hide on-world controls and labels for a clean screenshot.
               </span>
             </span>
             <Switch
@@ -1069,7 +1070,7 @@ export function WorldSystemsPanel({
                 <h4 className="text-sm font-semibold">Build Replay</h4>
                 <p
                   id={replayHelpId}
-                  className="mt-1 text-[10px] leading-4 text-muted-foreground"
+                  className="mt-1 text-[11px] leading-[1.5] text-muted-foreground"
                 >
                   Move the slider to pin the visible build between 0 and 100%.
                   Release Replay returns to live progress.
@@ -1084,7 +1085,7 @@ export function WorldSystemsPanel({
             </div>
             <label
               htmlFor={replayId}
-              className="mt-5 block text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground"
+              className="mt-5 block text-[11px] font-bold uppercase tracking-[0.1em] text-muted-foreground"
             >
               Replay Position
             </label>
@@ -1105,7 +1106,7 @@ export function WorldSystemsPanel({
               className={`${NATIVE_CONTROL_CLASS} mt-2 h-11 w-full cursor-pointer accent-primary`}
             />
             <p
-              className="mt-2 text-[10px] font-medium text-muted-foreground"
+              className="mt-2 text-[11px] font-medium text-muted-foreground"
               aria-live="polite"
             >
               {replayStatus}
@@ -1171,7 +1172,7 @@ export function WorldSystemsPanel({
             </div>
             <label
               htmlFor={cofocusId}
-              className="flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/15 bg-white/10 px-4 text-xs font-semibold transition-colors hover:bg-white/15 motion-reduce:transition-none sm:justify-start"
+              className="flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/15 bg-white/10 px-4 text-xs font-semibold transition-colors hover:bg-white/15 focus-within:ring-3 focus-within:ring-[#f4d77a]/55 motion-reduce:transition-none sm:justify-start"
             >
               <span>{state.cofocusEnabled ? 'Spirits On' : 'Spirits Off'}</span>
               <Switch
@@ -1209,19 +1210,18 @@ export function WorldSystemsPanel({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="h-[min(94dvh,900px)] max-h-[94dvh] min-w-0 max-w-[1280px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden overscroll-contain rounded-[28px] p-0 sm:max-w-[1280px]"
+        className="h-[calc(100dvh-0.75rem)] max-h-[calc(100dvh-0.75rem)] w-[calc(100%-0.75rem)] min-w-0 max-w-[1280px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden overscroll-contain rounded-[22px] p-0 sm:h-[min(94dvh,900px)] sm:max-h-[94dvh] sm:w-full sm:max-w-[1280px] sm:rounded-[28px]"
       >
-        <DialogHeader className="relative border-b border-white/10 bg-[#263b31] px-5 py-5 pr-16 text-[#f8f4e8] sm:px-6 sm:py-6 sm:pr-20">
-          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#bfd1ad]">
+        <DialogHeader className="relative border-b border-white/10 bg-[#263b31] px-5 py-5 pr-16 text-[#f8f4e8] [padding-top:max(1.25rem,env(safe-area-inset-top))] sm:px-6 sm:py-6 sm:pr-20 sm:[padding-top:max(1.5rem,env(safe-area-inset-top))]">
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#cbdcbb]">
             Living Continent Console
           </p>
           <DialogTitle className="text-balance text-2xl font-semibold tracking-[-0.045em] sm:text-3xl">
             World Systems
           </DialogTitle>
           <DialogDescription className="max-w-3xl text-pretty text-xs leading-5 text-[#c8d4c5] sm:text-sm">
-            Tune persistent ecology, explore authored simulation layers, travel,
-            decorate, and use local studio controls without changing the focus
-            timer.
+            Manage seasons, wildlife, transit, decorations, photo tools, and
+            optional spirits without changing the focus timer.
           </DialogDescription>
           <DialogClose
             render={
@@ -1229,7 +1229,7 @@ export function WorldSystemsPanel({
                 type="button"
                 variant="ghost"
                 size="icon-lg"
-                className="absolute right-3 top-3 size-11 rounded-xl text-white transition-colors hover:bg-white/12 hover:text-white motion-reduce:transition-none sm:right-5 sm:top-5"
+                className="absolute right-3 top-[max(0.75rem,env(safe-area-inset-top))] size-11 rounded-xl text-white transition-colors hover:bg-white/12 hover:text-white motion-reduce:transition-none sm:right-5 sm:top-[max(1.25rem,env(safe-area-inset-top))]"
                 aria-label="Close World Systems"
                 title="Close World Systems"
               />
@@ -1271,16 +1271,16 @@ export function WorldSystemsPanel({
           ].map((item) => (
             <div
               key={item.label}
-              className="flex min-w-0 items-center gap-2 border-b border-r border-border/70 px-3 py-2.5 last:border-r-0 sm:border-b-0 sm:px-4"
+              className="flex min-h-12 min-w-0 items-center gap-2 border-b border-r border-border/70 px-3 py-2.5 last:border-r-0 even:border-r-0 sm:border-b-0 sm:border-r sm:px-4 sm:even:border-r sm:last:border-r-0"
             >
               <span className="shrink-0 text-base" aria-hidden="true">
                 {item.icon}
               </span>
               <div className="min-w-0">
-                <p className="truncate text-[8px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                <p className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
                   {item.label}
                 </p>
-                <p className="truncate text-[10px] font-semibold tabular-nums text-foreground">
+                <p className="truncate text-[11px] font-semibold tabular-nums text-foreground">
                   {item.value}
                 </p>
               </div>
@@ -1313,7 +1313,7 @@ export function WorldSystemsPanel({
                         {tab.label}
                       </span>
                       <span
-                        className={`mt-0.5 hidden truncate text-[8px] md:block ${selected ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}
+                        className={`mt-0.5 hidden truncate text-[10px] md:block ${selected ? 'text-primary-foreground/80' : 'text-muted-foreground'}`}
                       >
                         {tab.detail}
                       </span>
@@ -1327,7 +1327,7 @@ export function WorldSystemsPanel({
           <section
             id={`world-systems-panel-${instanceId}`}
             aria-labelledby={`world-systems-nav-${instanceId}-${activeTab}`}
-            className="min-h-0 min-w-0 max-w-full overflow-x-hidden overflow-y-auto overscroll-contain bg-background p-4 sm:p-6 lg:p-7"
+            className="min-h-0 min-w-0 max-w-full overflow-x-hidden overflow-y-auto overscroll-contain bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 lg:p-7"
           >
             {renderPanel()}
           </section>

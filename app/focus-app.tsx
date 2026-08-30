@@ -54,6 +54,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { AtlasMap } from '@/components/atlas-map';
+import {
+  advanceGuestProgressAfterSession,
+  createDefaultGuestProgressState,
+  normalizeGuestProgressState,
+  recordGuestSecret,
+  type GuestProgressState,
+} from '@/components/guest-progress';
 import { LivingTownPanel, type TownTab } from '@/components/living-town-panel';
 import {
   advanceLivingTownAfterSession,
@@ -1027,15 +1034,34 @@ const WORLD_COMBINATIONS =
   WORLD_LAB_GROUPS.reduce((total, group) => total * group.options.length, 1);
 const BIOME_COMPLETION_SESSIONS = 12;
 
-type BiomeProgress = DashboardData['biomes'][BiomeId];
+const GUEST_PROGRESS_STORAGE_KEY = 'moss-minutes-guest-progress-v1';
+const LEGACY_GUEST_BIOMES_STORAGE_KEY = 'moss-minutes-biome-atlas-v1';
 
-function emptyBiomeProgress(): Record<BiomeId, BiomeProgress> {
-  return Object.fromEntries(
-    BIOME_ATLAS.map((biome) => [
-      biome.id,
-      { details: 0, minutes: 0, sessions: 0 },
-    ]),
-  ) as Record<BiomeId, BiomeProgress>;
+function guestDashboard(state: GuestProgressState): DashboardData {
+  return {
+    account: { email: 'guest@local', displayName: 'Guest' },
+    profile: state.profile,
+    activity: state.activity,
+    biomes: state.biomes,
+    recent: state.recent,
+    award: null,
+  };
+}
+
+function persistGuestProgress(state: GuestProgressState) {
+  try {
+    window.localStorage.setItem(
+      GUEST_PROGRESS_STORAGE_KEY,
+      JSON.stringify(state),
+    );
+    window.localStorage.setItem(
+      LEGACY_GUEST_BIOMES_STORAGE_KEY,
+      JSON.stringify(state.biomes),
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function localDateKey(date = new Date()) {
@@ -1142,6 +1168,11 @@ export default function FocusApp({
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [statsLoading, setStatsLoading] = useState(Boolean(initialUser));
   const [statsError, setStatsError] = useState<string | null>(null);
+  const [sessionSaveInFlight, setSessionSaveInFlight] = useState(false);
+  const [pendingSignedSession, setPendingSignedSession] = useState<Record<
+    string,
+    unknown
+  > | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [worldLabOpen, setWorldLabOpen] = useState(false);
@@ -1168,9 +1199,9 @@ export default function FocusApp({
     useState<WorldConfig>(DEFAULT_WORLD_CONFIG);
   const [worldDraft, setWorldDraft] =
     useState<WorldConfig>(DEFAULT_WORLD_CONFIG);
-  const [guestBiomes, setGuestBiomes] = useState<
-    Record<BiomeId, BiomeProgress>
-  >(() => emptyBiomeProgress());
+  const [guestProgress, setGuestProgress] = useState<GuestProgressState>(() =>
+    createDefaultGuestProgressState(),
+  );
   const [sessionBaseSessions, setSessionBaseSessions] = useState(0);
   const [lastAward, setLastAward] = useState<{
     xp: number;
@@ -1219,28 +1250,55 @@ export default function FocusApp({
   }, []);
 
   const jobs = JOBS_BY_BIOME[worldConfig.biome];
+  const activeTimerDuration = tourMode ? 60 : duration;
   const progress = completed
     ? 1
-    : Math.min(1, Math.max(0, (duration - remaining) / duration));
+    : Math.min(
+        1,
+        Math.max(0, (activeTimerDuration - remaining) / activeTimerDuration),
+      );
   const builtCount = completed
     ? jobs.length
     : Math.min(jobs.length, Math.floor(progress * jobs.length));
   const currentJob = jobs[Math.min(builtCount, jobs.length - 1)];
+  const sessionLocked =
+    running ||
+    (!completed && remaining < activeTimerDuration) ||
+    sessionSaveInFlight ||
+    Boolean(pendingSignedSession) ||
+    Boolean(activeTransit);
+  const sessionLockReason = sessionSaveInFlight
+    ? 'Wait for this completed chapter to finish saving'
+    : pendingSignedSession
+      ? 'Retry the completed chapter save first'
+      : activeTransit
+        ? 'Finish the current transit route before changing this session'
+        : running
+          ? 'Pause Pip before changing this session'
+          : 'Reset the paused session before changing it';
+  const guestDashboardData = useMemo(
+    () => guestDashboard(guestProgress),
+    [guestProgress],
+  );
+  const progressDashboard = initialUser ? dashboard : guestDashboardData;
+  const guestBiomes = guestProgress.biomes;
 
   const activityMap = useMemo(
     () =>
-      new Map((dashboard?.activity ?? []).map((day) => [day.date_key, day])),
-    [dashboard],
+      new Map(
+        (progressDashboard?.activity ?? []).map((day) => [day.date_key, day]),
+      ),
+    [progressDashboard],
   );
   const yearDays = useMemo(() => buildYearDays(), []);
   const earnedAchievements = useMemo(
     () =>
-      dashboard
+      progressDashboard
         ? ACHIEVEMENTS.filter((achievement) =>
-            achievement.test(dashboard.profile),
+            achievement.test(progressDashboard.profile),
           ).length
         : 0,
-    [dashboard],
+    [progressDashboard],
   );
   const activeTown = LIVING_TOWNS[worldConfig.biome];
   const activeSettlement = getTownSettlementState(
@@ -1342,27 +1400,28 @@ export default function FocusApp({
 
   useEffect(() => {
     if (initialUser) return;
+    let savedProgress: unknown = null;
+    let legacyBiomes: unknown = null;
     try {
-      const saved = window.localStorage.getItem('moss-minutes-biome-atlas-v1');
-      if (!saved) return;
-      const parsed = JSON.parse(saved) as Partial<
-        Record<BiomeId, Partial<BiomeProgress>>
-      >;
-      const next = emptyBiomeProgress();
-      BIOME_ATLAS.forEach((biome) => {
-        const value = parsed[biome.id];
-        if (!value) return;
-        next[biome.id] = {
-          details: Math.max(0, Number(value.details) || 0),
-          minutes: Math.max(0, Number(value.minutes) || 0),
-          sessions: Math.max(0, Number(value.sessions) || 0),
-        };
-      });
-      const timer = window.setTimeout(() => setGuestBiomes(next), 0);
-      return () => window.clearTimeout(timer);
+      const saved = window.localStorage.getItem(GUEST_PROGRESS_STORAGE_KEY);
+      if (saved) savedProgress = JSON.parse(saved);
     } catch {
-      // Guest progress is a convenience; a malformed browser value should not stop the timer.
+      // A malformed current save can still fall back to the older biome-only save.
     }
+    try {
+      const saved = window.localStorage.getItem(
+        LEGACY_GUEST_BIOMES_STORAGE_KEY,
+      );
+      if (saved) legacyBiomes = JSON.parse(saved);
+    } catch {
+      // The normalizer safely creates a fresh guest profile below.
+    }
+    const next = normalizeGuestProgressState(savedProgress, legacyBiomes);
+    const timer = window.setTimeout(() => {
+      setGuestProgress(next);
+      setFoundSecrets(next.profile.secretsFound);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [initialUser]);
 
   useEffect(() => {
@@ -1418,6 +1477,7 @@ export default function FocusApp({
 
   useEffect(() => {
     if (!worldSystemsHydrated || !worldSystemsSaveEnabled) return;
+    if (initialUser && (sessionSaveInFlight || pendingSignedSession)) return;
     const timer = window.setTimeout(() => {
       if (!initialUser) {
         try {
@@ -1463,6 +1523,8 @@ export default function FocusApp({
     return () => window.clearTimeout(timer);
   }, [
     initialUser,
+    pendingSignedSession,
+    sessionSaveInFlight,
     worldSystems,
     worldSystemsHydrated,
     worldSystemsSaveEnabled,
@@ -1529,6 +1591,7 @@ export default function FocusApp({
       setDashboard(data);
       setFoundSecrets(data.profile.secretsFound);
       setLastAward(data.award);
+      if ('worldState' in body) setWorldSystemError(null);
       return data;
     },
     [initialUser],
@@ -1564,6 +1627,7 @@ export default function FocusApp({
     };
     setLastTownResult(townResult);
     setWorldSystemToast(townResult.summary);
+    if (initialUser) setSessionSaveInFlight(true);
     setWorldSystems(nextWorldSystems);
     if (!initialUser) {
       try {
@@ -1576,61 +1640,94 @@ export default function FocusApp({
           'This browser blocked local saving. Keep this tab open to retain the completed town work.',
         );
       }
-      setGuestBiomes((previous) => {
-        const next = {
-          ...previous,
-          [worldConfig.biome]: {
-            details: previous[worldConfig.biome].details + jobs.length,
-            minutes: previous[worldConfig.biome].minutes + focusMinutes,
-            sessions: previous[worldConfig.biome].sessions + 1,
-          },
-        };
-        try {
-          window.localStorage.setItem(
-            'moss-minutes-biome-atlas-v1',
-            JSON.stringify(next),
-          );
-        } catch {
-          /* private browsing can reject storage */
-        }
-        return next;
+      const guestResult = advanceGuestProgressAfterSession(guestProgress, {
+        sessionId,
+        biome: worldConfig.biome,
+        dateKey: localDateKey(),
+        durationSeconds: duration,
+        detailsBuilt: jobs.length,
+        completedAt,
+        taskTitle: focusTask,
+        townSummary: townResult.summary,
       });
+      setGuestProgress(guestResult.state);
+      setFoundSecrets(guestResult.state.profile.secretsFound);
+      if (!persistGuestProgress(guestResult.state)) {
+        setStatsError(
+          'This browser blocked local saving. Keep this tab open so the finished session stays visible.',
+        );
+      } else {
+        setStatsError(null);
+      }
       setLastAward({
-        xp: 0,
-        label: `${activeTown.name} grew locally`,
+        xp: guestResult.xpEarned,
+        label: `${focusMinutes} focused minutes`,
       });
       return;
     }
+    const payload = {
+      kind: 'session',
+      sessionId,
+      dateKey: localDateKey(),
+      durationSeconds: duration,
+      biome: worldConfig.biome,
+      mode: 'focus',
+      taskTitle: focusTask,
+      townSummary: townResult.summary,
+      ...(worldSystemsSaveEnabled ? { worldState: nextWorldSystems } : {}),
+    };
     try {
-      await postProgress({
-        kind: 'session',
-        sessionId,
-        dateKey: localDateKey(),
-        durationSeconds: duration,
-        biome: worldConfig.biome,
-        mode: 'focus',
-        taskTitle: focusTask,
-        townSummary: townResult.summary,
-        worldState: nextWorldSystems,
-      });
+      await postProgress(payload);
+      setPendingSignedSession(null);
       setStatsError(null);
     } catch {
+      setPendingSignedSession(payload);
       setStatsError(
-        'This session finished, but it could not be added to your yearbook.',
+        'This session finished, but it could not be added to your yearbook. Keep this tab open and use Retry save.',
       );
+    } finally {
+      setSessionSaveInFlight(false);
     }
   }, [
     duration,
     focusTask,
+    guestProgress,
     initialUser,
     jobs.length,
     postProgress,
     tourMode,
-    activeTown.name,
     worldSystems,
+    worldSystemsSaveEnabled,
     worldConfig.biome,
     worldConfig.weather,
   ]);
+
+  const retryPendingSession = async () => {
+    if (!pendingSignedSession || sessionSaveInFlight) return;
+    setSessionSaveInFlight(true);
+    try {
+      const data = await postProgress(pendingSignedSession);
+      if (!data) throw new Error('A signed-in account is required.');
+      if (!data.award) {
+        const focusMinutes = Math.max(
+          1,
+          Math.round(Number(pendingSignedSession.durationSeconds) / 60),
+        );
+        setLastAward({
+          xp: Math.min(1_600, focusMinutes * 12 + 50),
+          label: `${focusMinutes} focused minutes`,
+        });
+      }
+      setPendingSignedSession(null);
+      setStatsError(null);
+    } catch {
+      setStatsError(
+        'The session is still waiting to sync. Check the connection, keep this tab open, and try Retry save again.',
+      );
+    } finally {
+      setSessionSaveInFlight(false);
+    }
+  };
 
   useEffect(() => {
     if (!running) return;
@@ -1665,11 +1762,17 @@ export default function FocusApp({
   );
 
   const begin = (seconds = remaining) => {
-    if (seconds <= 0) return;
+    if (
+      seconds <= 0 ||
+      sessionSaveInFlight ||
+      pendingSignedSession ||
+      activeTransit
+    )
+      return;
     if (completed || seconds === duration) {
       completionSavedRef.current = false;
       setSessionBaseSessions(
-        (dashboard?.biomes ?? guestBiomes)[worldConfig.biome].sessions,
+        (progressDashboard?.biomes ?? guestBiomes)[worldConfig.biome].sessions,
       );
     }
     setLastAward(null);
@@ -1679,6 +1782,12 @@ export default function FocusApp({
     setRemaining(seconds);
     endAtRef.current = Date.now() + seconds * 1000;
     setRunning(true);
+  };
+
+  const beginFreshSession = () => {
+    if (sessionSaveInFlight || pendingSignedSession || activeTransit) return;
+    setTourMode(false);
+    begin(duration);
   };
 
   const pause = () => {
@@ -1705,9 +1814,11 @@ export default function FocusApp({
   };
 
   const reset = () => {
+    if (sessionSaveInFlight || pendingSignedSession) return;
     setRunning(false);
     setCompleted(false);
     setCompletionDismissed(false);
+    setTourMode(false);
     completionSavedRef.current = false;
     setLastAward(null);
     setLastTownResult(null);
@@ -1774,17 +1885,18 @@ export default function FocusApp({
   };
 
   const selectBiome = (biome: BiomeId) => {
-    if (running || biome === worldConfig.biome) return;
+    if (sessionLocked || biome === worldConfig.biome) return;
     prepareWorldChange();
     const next = configForBiome(biome, worldConfig);
     setWorldConfig(next);
     setWorldDraft(next);
-    setSessionBaseSessions((dashboard?.biomes ?? guestBiomes)[biome].sessions);
+    setSessionBaseSessions(
+      (progressDashboard?.biomes ?? guestBiomes)[biome].sessions,
+    );
   };
 
   const startTour = () => {
     setTourMode(true);
-    setDuration(60);
     setRemaining(60);
     setCompleted(false);
     completionSavedRef.current = false;
@@ -1796,7 +1908,6 @@ export default function FocusApp({
 
   const previewFinishedBiome = () => {
     setTourMode(true);
-    setDuration(60);
     setRemaining(0);
     setRunning(false);
     setCompleted(true);
@@ -1808,6 +1919,21 @@ export default function FocusApp({
 
   const revealSecret = (secret: (typeof SECRETS)[number]) => {
     setSecretToast(secret);
+    if (!initialUser) {
+      const result = recordGuestSecret(guestProgress, secret.id);
+      if (result.awarded) {
+        setGuestProgress(result.state);
+        setFoundSecrets(result.state.profile.secretsFound);
+        setLastAward({ xp: result.xpEarned, label: 'Secret discovered' });
+        if (!persistGuestProgress(result.state)) {
+          setStatsError(
+            'This browser blocked local saving, so keep this tab open to retain the discovery.',
+          );
+        }
+      }
+      if (soundOn) playChime(false);
+      return;
+    }
     const isNew = !foundSecrets.includes(secret.id);
     if (isNew) {
       setFoundSecrets((previous) => [...previous, secret.id]);
@@ -1989,9 +2115,15 @@ export default function FocusApp({
       );
       return;
     }
-    if (running) {
+    if (sessionLocked) {
       setWorldSystemToast(
-        'Pause the focus timer before boarding transit so this session stays in its selected district.',
+        sessionSaveInFlight
+          ? 'Wait for this completed chapter to finish saving before boarding transit.'
+          : running
+            ? 'Pause, then reset the focus timer before boarding transit so this session stays in its selected district.'
+            : pendingSignedSession
+              ? 'Retry the finished session save before boarding transit.'
+              : 'Reset the paused focus session before boarding transit.',
       );
       return;
     }
@@ -2020,12 +2152,12 @@ export default function FocusApp({
     setWorldConfig((previous) => configForBiome(route.to, previous));
     setWorldDraft((previous) => configForBiome(route.to, previous));
     setSessionBaseSessions(
-      (dashboard?.biomes ?? guestBiomes)[route.to].sessions,
+      (progressDashboard?.biomes ?? guestBiomes)[route.to].sessions,
     );
     setWorldSystemToast(
       `${route.icon} Arrived at ${BIOME_BY_ID[route.to].name}.`,
     );
-  }, [activeTransit, dashboard?.biomes, duration, guestBiomes]);
+  }, [activeTransit, duration, guestBiomes, progressDashboard?.biomes]);
 
   const changeReplayProgress = (next: number | null) => {
     const normalized = next === null ? null : Math.min(1, Math.max(0, next));
@@ -2094,11 +2226,11 @@ export default function FocusApp({
         ? 'Tiny tea break? I can keep going.'
         : 'Plans ready. Boots tied. Let’s make somewhere lovely.';
 
-  const profile = dashboard?.profile;
+  const profile = progressDashboard?.profile;
   const activeBiome = BIOME_BY_ID[worldConfig.biome];
-  const biomeRecords = dashboard?.biomes ?? guestBiomes;
+  const biomeRecords = progressDashboard?.biomes ?? guestBiomes;
   const biomeProgress = biomeRecords[worldConfig.biome];
-  const sessionInFlight = tourMode || completed || remaining < duration;
+  const sessionInFlight = tourMode || completed || sessionLocked;
   const worldBuildProgress = tourMode
     ? progress
     : Math.min(
@@ -2137,12 +2269,22 @@ export default function FocusApp({
     date.setDate(date.getDate() - index);
     return activityMap.get(localDateKey(date))?.minutes ?? 0;
   }).reduce((total, minutes) => total + minutes, 0);
+  const yearTotals = yearDays.reduce(
+    (total, cell) => {
+      const activity = cell ? activityMap.get(cell.key) : undefined;
+      return {
+        minutes: total.minutes + (activity?.minutes ?? 0),
+        sessions: total.sessions + (activity?.sessions ?? 0),
+      };
+    },
+    { minutes: 0, sessions: 0 },
+  );
 
   return (
-    <main className="min-h-screen overflow-x-hidden bg-background text-foreground [&_a]:touch-manipulation [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2 [&_a]:focus-visible:outline-primary [&_button]:touch-manipulation [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-primary">
+    <main className="min-h-dvh overflow-x-hidden bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-foreground [&_a]:touch-manipulation [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2 [&_a]:focus-visible:outline-primary [&_button]:touch-manipulation [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-primary">
       <a
         href="#timer"
-        className="sr-only fixed left-4 top-4 z-[100] rounded-xl bg-card px-4 py-3 text-sm font-semibold shadow-xl focus-visible:not-sr-only"
+        className="sr-only fixed left-[max(1rem,env(safe-area-inset-left))] top-[max(1rem,env(safe-area-inset-top))] z-[100] rounded-xl bg-card px-4 py-3 text-sm font-semibold shadow-xl focus-visible:not-sr-only"
       >
         Skip to Timer
       </a>
@@ -2152,12 +2294,13 @@ export default function FocusApp({
       <header className="mx-auto flex w-full max-w-[1600px] items-center justify-between px-5 py-4 sm:px-8">
         <a
           href="#timer"
+          aria-label="Moss & Minutes — jump to the timer"
           className="flex items-center gap-2 font-semibold tracking-[-0.035em]"
         >
           <span className="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground shadow-sm">
             <Sprout className="size-4" aria-hidden="true" />
           </span>
-          Moss &amp; Minutes
+          <span className="hidden min-[390px]:inline">Moss &amp; Minutes</span>
         </a>
         <div className="flex items-center gap-2">
           {initialUser ? (
@@ -2172,7 +2315,7 @@ export default function FocusApp({
                 <span className="block max-w-44 truncate text-[11px] font-semibold leading-4">
                   {initialUser.email}
                 </span>
-                <span className="block text-[9px] font-medium text-muted-foreground">
+                <span className="block text-[11px] font-medium text-muted-foreground">
                   {dashboard
                     ? `Level ${dashboard.profile.level} · ${dashboard.profile.title}`
                     : 'Loading your valley…'}
@@ -2191,17 +2334,22 @@ export default function FocusApp({
               >
                 G
               </span>{' '}
-              Sign in with Google
+              <span className="hidden sm:inline">Sign in with Google</span>
+              <span className="sm:hidden">Sign in</span>
             </a>
           ) : (
             <span
-              className="flex h-9 items-center gap-2 rounded-full border border-border bg-card px-3 text-[10px] font-semibold text-muted-foreground"
+              className="flex size-11 items-center justify-center gap-2 rounded-full border border-border bg-card text-[10px] font-semibold text-muted-foreground sm:h-11 sm:w-auto sm:px-3"
+              aria-label="Google sign-in setup pending"
               title="Add the Google OAuth client ID and secret to activate sign-in"
             >
-              <span className="grid size-5 place-items-center rounded-full bg-white font-bold text-[#4285f4] shadow-sm">
+              <span
+                className="grid size-5 place-items-center rounded-full bg-white font-bold text-[#4285f4] shadow-sm"
+                aria-hidden="true"
+              >
                 G
               </span>{' '}
-              Google setup pending
+              <span className="hidden sm:inline">Google setup pending</span>
             </span>
           )}
           <button
@@ -2268,7 +2416,7 @@ export default function FocusApp({
         id="timer"
         className="mx-auto grid w-full max-w-[1600px] scroll-mt-4 gap-4 px-3 pb-4 sm:px-5 lg:grid-cols-[326px_minmax(0,1fr)]"
       >
-        <aside className="order-2 flex flex-col rounded-[30px] border border-border bg-card p-5 shadow-[0_24px_70px_rgba(45,55,36,0.08)] lg:order-1 lg:min-h-[calc(100vh-96px)] lg:p-6">
+        <aside className="order-2 flex flex-col rounded-[30px] border border-border bg-card p-5 shadow-[0_24px_70px_rgba(45,55,36,0.08)] lg:order-1 lg:min-h-[calc(100dvh-96px)] lg:p-6">
           <div className="flex items-center justify-between">
             <p className="text-[11px] font-bold uppercase tracking-[0.19em] text-muted-foreground">
               Build session
@@ -2284,39 +2432,40 @@ export default function FocusApp({
             </span>
           </div>
 
-          {dashboard && (
+          {progressDashboard && (
             <a
               href="#journey"
-              aria-label={`View level ${dashboard.profile.level} progress and yearbook`}
+              aria-label={`View level ${progressDashboard.profile.level} progress and yearbook`}
               className="mt-4 block rounded-2xl border border-border bg-muted/55 p-3 transition hover:bg-muted"
             >
               <div className="flex items-center justify-between text-[11px] font-semibold">
                 <span className="flex items-center gap-1.5">
                   <Crown className="size-3.5 text-[#b78321]" /> Level{' '}
-                  {dashboard.profile.level} · {dashboard.profile.title}
+                  {progressDashboard.profile.level} ·{' '}
+                  {progressDashboard.profile.title}
                 </span>
                 <span className="text-muted-foreground">
-                  {dashboard.profile.xpIntoLevel}/
-                  {dashboard.profile.xpForNextLevel} XP
+                  {progressDashboard.profile.xpIntoLevel}/
+                  {progressDashboard.profile.xpForNextLevel} XP
                 </span>
               </div>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-background">
                 <div
                   className="h-full rounded-full bg-[#d7a63b]"
                   style={{
-                    width: `${Math.min(100, (dashboard.profile.xpIntoLevel / dashboard.profile.xpForNextLevel) * 100)}%`,
+                    width: `${Math.min(100, (progressDashboard.profile.xpIntoLevel / progressDashboard.profile.xpForNextLevel) * 100)}%`,
                   }}
                 />
               </div>
             </a>
           )}
 
-          <fieldset className="mt-4" disabled={running}>
+          <fieldset className="mt-4" disabled={sessionLocked}>
             <div className="flex items-center justify-between gap-3">
               <legend className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">
                 Choose where this session grows
               </legend>
-              <span className="shrink-0 text-[9px] font-semibold text-primary">
+              <span className="shrink-0 text-[11px] font-semibold text-primary">
                 {completedBiomeChapters}/{BIOME_COMPLETION_SESSIONS} chapters
               </span>
             </div>
@@ -2326,9 +2475,8 @@ export default function FocusApp({
             >
               {BIOME_ATLAS.map((biome) => {
                 const selected = worldConfig.biome === biome.id;
-                const progressForBiome = (dashboard?.biomes ?? guestBiomes)[
-                  biome.id
-                ];
+                const progressForBiome = (progressDashboard?.biomes ??
+                  guestBiomes)[biome.id];
                 return (
                   <button
                     key={biome.id}
@@ -2337,8 +2485,8 @@ export default function FocusApp({
                     aria-pressed={selected}
                     onClick={() => selectBiome(biome.id)}
                     title={
-                      running
-                        ? 'Pause or reset before changing biome'
+                      sessionLocked
+                        ? sessionLockReason
                         : `${biome.name} · ${biome.signature}`
                     }
                     className={`relative grid min-h-12 place-items-center rounded-xl border text-lg transition-[transform,background-color,border-color,box-shadow] ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-background hover:-translate-y-0.5 hover:border-primary/55 hover:bg-muted'} disabled:cursor-not-allowed disabled:opacity-60`}
@@ -2356,12 +2504,12 @@ export default function FocusApp({
             <div className="mt-2 rounded-2xl border border-border bg-muted/45 p-3">
               <p className="text-xs font-bold">{activeBiome.name}</p>
               <p
-                className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.1em]"
+                className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.1em]"
                 style={{ color: activeBiome.accent }}
               >
                 {activeBiome.base}
               </p>
-              <p className="mt-1 text-[9px] leading-4 text-muted-foreground">
+              <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
                 {activeBiome.signature}
               </p>
               <div
@@ -2401,7 +2549,12 @@ export default function FocusApp({
               maxLength={100}
               value={focusTask}
               onChange={(event) => setFocusTask(event.target.value)}
-              disabled={running}
+              disabled={
+                running ||
+                sessionSaveInFlight ||
+                Boolean(pendingSignedSession) ||
+                Boolean(activeTransit)
+              }
               placeholder="Example: Draft the opening scene…"
               className="mt-2 h-11 rounded-xl bg-background text-base sm:text-sm"
             />
@@ -2448,8 +2601,9 @@ export default function FocusApp({
               <button
                 key={minutes}
                 type="button"
+                disabled={sessionLocked}
                 onClick={() => chooseDuration(minutes)}
-                className={`min-h-11 rounded-xl border px-2 py-2.5 text-sm font-semibold transition-colors ${!tourMode && duration === minutes * 60 ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted'}`}
+                className={`min-h-11 rounded-xl border px-2 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${!tourMode && duration === minutes * 60 ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted disabled:hover:bg-background'}`}
               >
                 {minutes}m
               </button>
@@ -2463,8 +2617,9 @@ export default function FocusApp({
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={sessionLocked}
                 onClick={() => changeCustomMinutes(-1)}
-                className="grid size-11 place-items-center rounded-xl transition-colors hover:bg-muted"
+                className="grid size-11 place-items-center rounded-xl transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
                 aria-label="Remove 1 minute"
                 title="Remove 1 minute"
               >
@@ -2475,8 +2630,9 @@ export default function FocusApp({
               </span>
               <button
                 type="button"
+                disabled={sessionLocked}
                 onClick={() => changeCustomMinutes(1)}
-                className="grid size-11 place-items-center rounded-xl transition-colors hover:bg-muted"
+                className="grid size-11 place-items-center rounded-xl transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
                 aria-label="Add 1 minute"
                 title="Add 1 minute"
               >
@@ -2485,32 +2641,96 @@ export default function FocusApp({
             </div>
           </div>
 
+          {sessionLocked && (
+            <p
+              className="mt-2 text-[10px] font-medium leading-4 text-muted-foreground"
+              aria-live="polite"
+            >
+              {sessionSaveInFlight
+                ? 'Saving this completed chapter to your account…'
+                : pendingSignedSession
+                  ? 'This completed chapter is waiting to sync. Use Retry save before starting another session.'
+                  : activeTransit
+                    ? 'Finish the current transit route before starting or changing a focus session.'
+                    : running
+                      ? 'Pause Pip before changing the duration, resetting, or opening a preview.'
+                      : 'Reset this paused session before changing the duration or opening a preview.'}
+            </p>
+          )}
+
           <div className="mt-6 grid grid-cols-[1fr_auto] gap-2">
             <Button
-              onClick={() => (running ? pause() : begin())}
+              onClick={() => {
+                if (pendingSignedSession) void retryPendingSession();
+                else if (running) pause();
+                else if (completed) beginFreshSession();
+                else begin();
+              }}
+              disabled={sessionSaveInFlight || Boolean(activeTransit)}
               size="lg"
               className="h-12 rounded-2xl text-base shadow-[0_10px_28px_rgba(55,88,55,0.2)]"
             >
-              {running ? (
+              {sessionSaveInFlight ? (
+                <Timer
+                  data-icon="inline-start"
+                  className="animate-pulse motion-reduce:animate-none"
+                />
+              ) : pendingSignedSession ? (
+                <RotateCcw data-icon="inline-start" />
+              ) : activeTransit ? (
+                <Footprints data-icon="inline-start" />
+              ) : running ? (
                 <Pause data-icon="inline-start" className="fill-current" />
               ) : (
                 <Play data-icon="inline-start" className="fill-current" />
               )}
-              {running
-                ? 'Pause Pip'
-                : completed
-                  ? 'Build again'
-                  : builtCount > 0
-                    ? 'Keep building'
-                    : 'Start building'}
+              {sessionSaveInFlight
+                ? 'Saving chapter…'
+                : pendingSignedSession
+                  ? 'Retry save'
+                  : activeTransit
+                    ? 'Traveling…'
+                    : running
+                      ? 'Pause Pip'
+                      : completed
+                        ? 'Build again'
+                        : remaining < activeTimerDuration
+                          ? 'Resume building'
+                          : 'Start building'}
             </Button>
             <Button
               onClick={reset}
+              disabled={
+                running ||
+                sessionSaveInFlight ||
+                Boolean(pendingSignedSession) ||
+                Boolean(activeTransit)
+              }
               variant="outline"
               size="icon-lg"
               className="size-12 rounded-2xl"
-              aria-label="Reset timer"
-              title="Reset Timer"
+              aria-label={
+                sessionSaveInFlight
+                  ? 'Wait for the session to finish saving'
+                  : pendingSignedSession
+                    ? 'Retry the session save before resetting'
+                    : activeTransit
+                      ? 'Finish the transit route before resetting'
+                      : running
+                        ? 'Pause before resetting the timer'
+                        : 'Reset timer'
+              }
+              title={
+                sessionSaveInFlight
+                  ? 'Wait for the Session to Finish Saving'
+                  : pendingSignedSession
+                    ? 'Retry the Session Save Before Resetting'
+                    : activeTransit
+                      ? 'Finish the Transit Route Before Resetting'
+                      : running
+                        ? 'Pause Before Resetting'
+                        : 'Reset Timer'
+              }
             >
               <RotateCcw aria-hidden="true" />
             </Button>
@@ -2518,17 +2738,27 @@ export default function FocusApp({
           <div className="mt-2 grid grid-cols-2 gap-2">
             <button
               type="button"
+              disabled={sessionLocked}
               onClick={startTour}
-              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-primary/45 px-2 text-[10px] font-semibold text-primary transition-colors hover:border-primary hover:bg-muted"
-              title="Run a 1-minute unsaved build preview"
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-primary/45 px-2 text-[10px] font-semibold text-primary transition-colors hover:border-primary hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-primary/45 disabled:hover:bg-transparent"
+              title={
+                sessionLocked
+                  ? sessionLockReason
+                  : 'Run a 1-minute unsaved build preview'
+              }
             >
               <Timer className="size-3.5" aria-hidden="true" /> 1-Minute Build
             </button>
             <button
               type="button"
+              disabled={sessionLocked}
               onClick={previewFinishedBiome}
-              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#b68b35]/55 px-2 text-[10px] font-semibold text-[#80601f] transition-colors hover:border-[#b68b35] hover:bg-[#fff7dc]"
-              title="Reveal the finished district without saving progress"
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#b68b35]/55 px-2 text-[10px] font-semibold text-[#80601f] transition-colors hover:border-[#b68b35] hover:bg-[#fff7dc] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-[#b68b35]/55 disabled:hover:bg-transparent"
+              title={
+                sessionLocked
+                  ? sessionLockReason
+                  : 'Reveal the finished district without saving progress'
+              }
             >
               <Sparkles className="size-3.5" aria-hidden="true" /> Finished
               Preview
@@ -2537,15 +2767,20 @@ export default function FocusApp({
 
           <button
             type="button"
+            disabled={sessionLocked}
             onClick={openWorldLab}
-            className="mt-3 min-h-11 rounded-2xl border border-[#9eaf94] bg-[#edf3e8] p-3 text-left transition-colors hover:border-primary hover:bg-[#e7efe1]"
-            title="Customize the selected district and atmosphere"
+            className="mt-3 min-h-11 rounded-2xl border border-[#9eaf94] bg-[#edf3e8] p-3 text-left transition-colors hover:border-primary hover:bg-[#e7efe1] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-[#9eaf94] disabled:hover:bg-[#edf3e8]"
+            title={
+              sessionLocked
+                ? sessionLockReason
+                : 'Customize the selected district and atmosphere'
+            }
           >
             <span className="flex items-center justify-between gap-3">
               <span className="flex items-center gap-2 text-xs font-bold text-[#40563d]">
                 <Settings2 className="size-4" /> Open Atlas Lab
               </span>
-              <span className="rounded-full bg-white/75 px-2 py-1 text-[9px] font-bold uppercase tracking-[0.1em] text-[#63735e]">
+              <span className="rounded-full bg-white/75 px-2 py-1 text-[11px] font-bold uppercase tracking-[0.1em] text-[#63735e]">
                 ~440m continent
               </span>
             </span>
@@ -2553,7 +2788,7 @@ export default function FocusApp({
               {activeBiome.name} · {worldConfig.camera} view · starts{' '}
               {worldConfig.time}
             </span>
-            <span className="mt-1 block text-[9px] font-semibold text-primary">
+            <span className="mt-1 block text-[11px] font-semibold text-primary">
               Ten persistent districts · one connected world
             </span>
           </button>
@@ -2566,7 +2801,7 @@ export default function FocusApp({
             title={
               worldSystemsHydrated
                 ? 'Open Living Town (T)'
-                : 'Loading Living Town'
+                : 'Loading Living Town…'
             }
           >
             <span className="flex items-center justify-between gap-3">
@@ -2577,7 +2812,7 @@ export default function FocusApp({
               <span className="rounded-full bg-white/70 px-2 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[#6b542c]">
                 {worldSystemsHydrated
                   ? `${activeSettlement.stage}/${activeTown.stages.length} stages`
-                  : 'Loading'}
+                  : 'Loading…'}
               </span>
             </span>
             <span className="mt-1.5 block truncate text-[11px] font-semibold">
@@ -2598,7 +2833,7 @@ export default function FocusApp({
             title={
               worldSystemsHydrated
                 ? 'Open Living World Systems (P)'
-                : 'Loading Living World Systems'
+                : 'Loading Living World Systems…'
             }
           >
             <span className="flex items-center justify-between gap-3">
@@ -2607,7 +2842,7 @@ export default function FocusApp({
                 Living World Systems
               </span>
               <span className="rounded-full bg-white/10 px-2 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[#f5d370]">
-                {worldSystemsHydrated ? 'Press P' : 'Loading'}
+                {worldSystemsHydrated ? 'Press P' : 'Loading…'}
               </span>
             </span>
             <span className="mt-1.5 block text-[10px] leading-4 text-white/80">
@@ -2672,12 +2907,13 @@ export default function FocusApp({
 
         <div
           ref={sceneRef}
-          className="scene-shell order-1 relative min-h-[68vh] overflow-hidden rounded-[30px] border border-[#78988c] bg-[#bfd9d2] shadow-[0_24px_70px_rgba(45,55,36,0.16)] lg:order-2 lg:min-h-[calc(100vh-96px)]"
+          className="scene-shell order-1 relative min-h-[68dvh] overflow-hidden rounded-[30px] border border-[#78988c] bg-[#bfd9d2] shadow-[0_24px_70px_rgba(45,55,36,0.16)] lg:order-2 lg:min-h-[calc(100dvh-96px)]"
         >
           <Suspense
             fallback={
-              <div
+              <output
                 className="absolute inset-0 animate-pulse bg-[radial-gradient(circle_at_50%_42%,#b7cf8d,#7ca570_42%,#bfd9d2_100%)]"
+                aria-live="polite"
                 aria-label="Growing the 3D world"
               />
             }
@@ -2772,7 +3008,7 @@ export default function FocusApp({
                   title={
                     worldSystemsHydrated
                       ? 'Open Living Town (T)'
-                      : 'Loading Living Town'
+                      : 'Loading Living Town…'
                   }
                 >
                   <Building2 className="size-4" aria-hidden="true" />
@@ -2782,10 +3018,19 @@ export default function FocusApp({
                 </button>
                 <button
                   type="button"
+                  disabled={sessionLocked}
                   onClick={openWorldLab}
-                  className="hidden size-11 items-center justify-center gap-2 rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white sm:flex 2xl:w-auto 2xl:px-3"
-                  aria-label="Customize the selected district and atmosphere"
-                  title="Customize District & Atmosphere"
+                  className="hidden size-11 items-center justify-center gap-2 rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent sm:flex 2xl:w-auto 2xl:px-3"
+                  aria-label={
+                    sessionLocked
+                      ? sessionLockReason
+                      : 'Customize the selected district and atmosphere'
+                  }
+                  title={
+                    sessionLocked
+                      ? sessionLockReason
+                      : 'Customize District & Atmosphere'
+                  }
                 >
                   <Settings2 className="size-4" aria-hidden="true" />
                   <span className="hidden text-xs font-semibold 2xl:inline">
@@ -2794,10 +3039,19 @@ export default function FocusApp({
                 </button>
                 <button
                   type="button"
+                  disabled={sessionLocked}
                   onClick={generateNewWorld}
-                  className="hidden size-11 items-center justify-center gap-2 rounded-xl text-xs font-semibold text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white lg:flex 2xl:w-auto 2xl:px-3"
-                  title="Generate a New Detail Variation"
-                  aria-label={`Generate a new detail variation. Current seed ${worldSeed}`}
+                  className="hidden size-11 items-center justify-center gap-2 rounded-xl text-xs font-semibold text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent lg:flex 2xl:w-auto 2xl:px-3"
+                  title={
+                    sessionLocked
+                      ? sessionLockReason
+                      : 'Generate a New Detail Variation'
+                  }
+                  aria-label={
+                    sessionLocked
+                      ? sessionLockReason
+                      : `Generate a new detail variation. Current seed ${worldSeed}`
+                  }
                 >
                   <Shuffle className="size-4" aria-hidden="true" />{' '}
                   <span className="hidden font-mono 2xl:inline" translate="no">
@@ -2829,7 +3083,7 @@ export default function FocusApp({
             <div className="absolute left-3 top-[76px] z-20 w-[min(58vw,246px)] sm:left-5 sm:top-[88px] sm:w-[260px] lg:w-[280px]">
               <AtlasMap
                 compact
-                disabled={running}
+                disabled={sessionLocked}
                 onSelect={selectBiome}
                 playerLocation={playerLocation}
                 progress={biomeRecords}
@@ -2861,8 +3115,8 @@ export default function FocusApp({
                       Color marks district border
                     </p>
                     <p className="text-[10px] font-medium leading-4 text-white/78">
-                      {running
-                        ? 'Pause timer to switch districts'
+                      {sessionLocked
+                        ? sessionLockReason
                         : 'Automatic day/night cycle'}
                     </p>
                   </div>
@@ -2879,11 +3133,11 @@ export default function FocusApp({
                   ].map((control) => (
                     <div key={control.key} className="min-w-0 text-center">
                       <dt>
-                        <kbd className="inline-flex min-h-5 items-center rounded-md border border-white/20 bg-white/10 px-1.5 font-mono text-[7px] font-bold text-[#f6d66c]">
+                        <kbd className="inline-flex min-h-5 items-center rounded-md border border-white/20 bg-white/10 px-1.5 font-mono text-[11px] font-bold text-[#f6d66c]">
                           {control.key}
                         </kbd>
                       </dt>
-                      <dd className="mt-0.5 truncate text-[7px] font-semibold uppercase tracking-[0.08em] text-white/60">
+                      <dd className="mt-0.5 truncate text-[11px] font-semibold uppercase tracking-[0.08em] text-white/60">
                         {control.label}
                       </dd>
                     </div>
@@ -2971,7 +3225,11 @@ export default function FocusApp({
           )}
 
           {completed && !completionDismissed && !photoMode && (
-            <div className="completion-card" aria-live="polite">
+            <section
+              className="completion-card"
+              aria-label="Session completion"
+              aria-live="polite"
+            >
               <span className="completion-sunburst" aria-hidden="true" />
               <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6d7969]">
                 {tourMode ? 'Preview complete' : 'Session complete'}
@@ -2986,7 +3244,11 @@ export default function FocusApp({
               <p className="mx-auto mt-3 max-w-[42ch] text-sm leading-6 text-[#5b6958]">
                 {tourMode
                   ? 'That was the quick tour. Choose a real focus session when you are ready to earn XP and add it to your year.'
-                  : 'You made space to focus, and Pip made somewhere lovely. This session is now part of your year in the valley.'}
+                  : sessionSaveInFlight
+                    ? 'Pip finished the build and is saving this chapter to your account now.'
+                    : pendingSignedSession
+                      ? 'The build is safe in this tab, but the chapter still needs to sync. Keep this tab open and use Retry save.'
+                      : 'You made space to focus, and Pip made somewhere lovely. This session is now part of your year in the valley.'}
               </p>
               {!tourMode && lastAward && (
                 <div className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-[#f1d77f]/35 px-4 py-2 text-xs font-bold text-[#5d4a1f]">
@@ -3029,6 +3291,9 @@ export default function FocusApp({
               <div className="mt-5 flex flex-wrap justify-center gap-2">
                 <Button
                   onClick={() => setCompletionDismissed(true)}
+                  disabled={
+                    sessionSaveInFlight || Boolean(pendingSignedSession)
+                  }
                   variant="outline"
                   className="min-h-11 rounded-xl px-5"
                 >
@@ -3043,6 +3308,9 @@ export default function FocusApp({
                       setCompletionDismissed(true);
                       openLivingTown('chronicle');
                     }}
+                    disabled={
+                      sessionSaveInFlight || Boolean(pendingSignedSession)
+                    }
                     variant="outline"
                     className="min-h-11 rounded-xl px-5"
                   >
@@ -3052,16 +3320,23 @@ export default function FocusApp({
                 )}
                 <Button
                   onClick={() => {
-                    reset();
-                    begin(duration);
+                    if (pendingSignedSession) void retryPendingSession();
+                    else beginFreshSession();
                   }}
+                  disabled={sessionSaveInFlight}
                   className="min-h-11 rounded-xl px-5"
                 >
                   <Sprout data-icon="inline-start" />{' '}
-                  {biomeComplete ? 'Focus here again' : 'Grow next chapter'}
+                  {sessionSaveInFlight
+                    ? 'Saving chapter…'
+                    : pendingSignedSession
+                      ? 'Retry save'
+                      : biomeComplete
+                        ? 'Focus here again'
+                        : 'Grow next chapter'}
                 </Button>
               </div>
-            </div>
+            </section>
           )}
 
           {!photoMode && (
@@ -3101,9 +3376,9 @@ export default function FocusApp({
               A Year Spent Building One Connected Continent
             </h2>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground sm:text-base">
-              Every real session is saved to your email account, grows one of
-              ten persistent districts, earns XP, and unlocks another layer of
-              Pip’s world.
+              {initialUser
+                ? 'Every real session syncs to your account, grows one of ten persistent districts, earns XP, and unlocks another layer of Pip’s world.'
+                : 'Every real session is saved in this browser, grows one of ten persistent districts, earns XP, and unlocks another layer of Pip’s world.'}
             </p>
           </div>
           {initialUser ? (
@@ -3131,8 +3406,11 @@ export default function FocusApp({
               Your Year
             </a>
           ) : (
-            <span className="flex h-11 items-center gap-2 rounded-2xl border border-border bg-card px-5 text-sm font-semibold text-muted-foreground">
-              <span className="grid size-5 place-items-center rounded-full bg-white font-bold text-[#4285f4] shadow-sm">
+            <span className="flex min-h-11 items-center gap-2 rounded-2xl border border-border bg-card px-5 py-3 text-pretty text-sm font-semibold text-muted-foreground">
+              <span
+                className="grid size-5 shrink-0 place-items-center rounded-full bg-white font-bold text-[#4285f4] shadow-sm"
+                aria-hidden="true"
+              >
                 G
               </span>{' '}
               Google sign-in activates after OAuth setup
@@ -3143,10 +3421,16 @@ export default function FocusApp({
         {statsError && (
           <div
             className="mt-5 rounded-2xl border border-[#d9a95b]/45 bg-[#fff3d9] px-4 py-3 text-xs font-medium text-[#765824]"
-            aria-live="polite"
+            role="alert"
           >
             {statsError}
           </div>
+        )}
+
+        {statsLoading && (
+          <output className="sr-only" aria-live="polite">
+            Loading your saved progress…
+          </output>
         )}
 
         <div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -3185,7 +3469,10 @@ export default function FocusApp({
                   {stat.icon}
                 </span>
                 {statsLoading && (
-                  <span className="size-2 animate-pulse rounded-full bg-[#d2aa52]" />
+                  <span
+                    className="size-2 animate-pulse rounded-full bg-[#d2aa52] motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
                 )}
               </div>
               <p className="mt-5 text-3xl font-semibold tracking-[-0.05em] tabular-nums">
@@ -3220,39 +3507,44 @@ export default function FocusApp({
               </div>
             </div>
             <div className="mt-7 overflow-x-auto pb-2">
-              <div
-                className="year-grid min-w-[760px]"
-                aria-label="Focus activity during the last 365 days"
-              >
-                {yearDays.map((cell, index) => {
-                  if (!cell)
+              <figure>
+                <figcaption className="sr-only">
+                  Focus activity during the last 365 days: {yearTotals.minutes}{' '}
+                  focused minutes across {yearTotals.sessions} sessions.{' '}
+                  {weekMinutes} minutes during the last seven days.
+                </figcaption>
+                <div className="year-grid min-w-[760px]" aria-hidden="true">
+                  {yearDays.map((cell, index) => {
+                    if (!cell)
+                      return (
+                        <span
+                          key={`empty-${index}`}
+                          className="year-cell is-empty"
+                          aria-hidden="true"
+                        />
+                      );
+                    const minutes = activityMap.get(cell.key)?.minutes ?? 0;
+                    const intensity =
+                      minutes === 0
+                        ? 0
+                        : minutes < 25
+                          ? 1
+                          : minutes < 50
+                            ? 2
+                            : minutes < 90
+                              ? 3
+                              : 4;
                     return (
                       <span
-                        key={`empty-${index}`}
-                        className="year-cell is-empty"
+                        key={cell.key}
+                        className={`year-cell intensity-${intensity}`}
+                        title={`${cell.label}: ${minutes} focused minutes`}
+                        aria-hidden="true"
                       />
                     );
-                  const minutes = activityMap.get(cell.key)?.minutes ?? 0;
-                  const intensity =
-                    minutes === 0
-                      ? 0
-                      : minutes < 25
-                        ? 1
-                        : minutes < 50
-                          ? 2
-                          : minutes < 90
-                            ? 3
-                            : 4;
-                  return (
-                    <span
-                      key={cell.key}
-                      className={`year-cell intensity-${intensity}`}
-                      title={`${cell.label}: ${minutes} focused minutes`}
-                      aria-label={`${cell.label}: ${minutes} focused minutes`}
-                    />
-                  );
-                })}
-              </div>
+                  })}
+                </div>
+              </figure>
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[10px] text-muted-foreground">
               <span>Each square is one day. Darker moss means more focus.</span>
@@ -3407,7 +3699,7 @@ export default function FocusApp({
                     <p className="mt-2 text-[11px] font-semibold">
                       {achievement.name}
                     </p>
-                    <p className="mt-1 text-[9px] leading-3 text-muted-foreground">
+                    <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
                       {achievement.description}
                     </p>
                   </div>
@@ -3427,28 +3719,29 @@ export default function FocusApp({
                 The focus behind every new detail
               </h3>
               <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                Named intentions and town-building results stay attached to
-                recent signed-in sessions, while the full living-town chronicle
-                keeps a longer capped history.
+                {initialUser
+                  ? 'Named intentions and town-building results stay attached to recent synced sessions, while the full living-town chronicle keeps a longer capped history.'
+                  : 'Named intentions and town-building results stay attached to recent sessions in this browser, while the full living-town chronicle keeps a longer capped history.'}
               </p>
             </div>
             <span className="text-xs font-semibold text-primary">
-              {dashboard?.recent.length ?? 0} recent synced sessions
+              {progressDashboard?.recent.length ?? 0} recent{' '}
+              {initialUser ? 'synced' : 'local'} sessions
             </span>
           </div>
           <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            {(dashboard?.recent ?? []).length === 0 ? (
+            {(progressDashboard?.recent ?? []).length === 0 ? (
               <div className="rounded-2xl border border-dashed border-border bg-muted/35 p-5 md:col-span-2 xl:col-span-4">
                 <p className="text-sm font-semibold">
                   The chronicle is waiting.
                 </p>
                 <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
-                  Finish a signed-in focus session to record its intention,
-                  district, XP, and town result here.
+                  Finish a focus session to record its intention, district, XP,
+                  and town result here.
                 </p>
               </div>
             ) : (
-              dashboard?.recent.map((session) => {
+              progressDashboard?.recent.map((session) => {
                 const biome = BIOME_BY_ID[session.biome] ?? BIOME_BY_ID.meadow;
                 return (
                   <article
@@ -3540,13 +3833,15 @@ export default function FocusApp({
                   {stat.value}
                 </p>
                 <p className="mt-1 text-[11px] font-bold">{stat.label}</p>
-                <p className="mt-0.5 text-[9px] text-[#aebdad]">{stat.note}</p>
+                <p className="mt-0.5 text-[11px] text-[#aebdad]">{stat.note}</p>
               </div>
             ))}
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
             {BIOME_ATLAS.map((biome) => {
-              const record = (dashboard?.biomes ?? guestBiomes)[biome.id];
+              const record = (progressDashboard?.biomes ?? guestBiomes)[
+                biome.id
+              ];
               const chapters = Math.min(
                 BIOME_COMPLETION_SESSIONS,
                 record.sessions,
@@ -3563,12 +3858,12 @@ export default function FocusApp({
                     >
                       {biome.icon}
                     </span>
-                    <span className="text-[9px] font-bold tabular-nums text-[#f5d779]">
+                    <span className="text-[11px] font-bold tabular-nums text-[#f5d779]">
                       {chapters}/{BIOME_COMPLETION_SESSIONS}
                     </span>
                   </div>
                   <p className="mt-3 text-[11px] font-bold">{biome.name}</p>
-                  <p className="mt-0.5 text-[8px] leading-3 text-[#aebdad]">
+                  <p className="mt-0.5 text-[11px] leading-4 text-[#aebdad]">
                     {record.sessions} focus sessions · {record.minutes} minutes
                   </p>
                   <div className="mt-3 h-1 overflow-hidden rounded-full bg-black/25">
@@ -3621,12 +3916,12 @@ export default function FocusApp({
               >
                 <div className="flex items-center justify-between">
                   <span className="text-lg">{job.icon}</span>
-                  <span className="text-[9px] font-bold text-muted-foreground">
+                  <span className="text-[11px] font-bold text-muted-foreground">
                     {String(index + 1).padStart(2, '0')}
                   </span>
                 </div>
                 <p className="mt-3 text-[11px] font-semibold">{job.label}</p>
-                <p className="mt-1 text-[9px] leading-3 text-muted-foreground">
+                <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
                   {job.done}
                 </p>
               </div>
@@ -3636,7 +3931,7 @@ export default function FocusApp({
       </section>
 
       <Dialog open={atlasOpen} onOpenChange={setAtlasOpen}>
-        <DialogContent className="max-h-[94vh] max-w-[1200px] overscroll-contain overflow-y-auto rounded-[28px] p-4 sm:max-w-[1200px] sm:p-6">
+        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-[1200px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[28px] p-4 sm:max-h-[94dvh] sm:max-w-[1200px] sm:p-6 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:rounded-xl">
           <DialogHeader>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">
               Connected continent · 120 chapters
@@ -3655,9 +3950,9 @@ export default function FocusApp({
           </DialogHeader>
 
           <AtlasMap
-            disabled={running}
+            disabled={sessionLocked}
             onSelect={(biome) => {
-              if (running) return;
+              if (sessionLocked) return;
               selectBiome(biome);
               setAtlasOpen(false);
             }}
@@ -3668,13 +3963,14 @@ export default function FocusApp({
 
           <div className="flex flex-col gap-2 rounded-2xl border border-border bg-muted/40 px-4 py-3 text-[10px] leading-4 text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
             <span>
-              {running
-                ? 'Pause the timer before travelling to another district.'
+              {sessionLocked
+                ? `${sessionLockReason}. District travel is temporarily unavailable.`
                 : `${activeBiome.icon} ${activeBiome.name} is selected · ${completedBiomeChapters}/${BIOME_COMPLETION_SESSIONS} chapters built.`}
             </span>
             <span className="font-semibold text-primary">
-              Your saved sessions, XP, streak, and yearbook never reset when you
-              travel.
+              {initialUser
+                ? 'Your synced sessions, XP, streak, and yearbook never reset when you travel.'
+                : 'Your sessions, XP, streak, and yearbook stay in this browser when you travel.'}
             </span>
           </div>
 
@@ -3689,7 +3985,7 @@ export default function FocusApp({
             </Button>
             <Button
               type="button"
-              disabled={running}
+              disabled={sessionLocked}
               onClick={() => {
                 setAtlasOpen(false);
                 openWorldLab();
@@ -3704,7 +4000,7 @@ export default function FocusApp({
       </Dialog>
 
       <Dialog open={worldLabOpen} onOpenChange={setWorldLabOpen}>
-        <DialogContent className="max-h-[92vh] max-w-[1100px] overscroll-contain overflow-y-auto rounded-[28px] p-5 sm:max-w-[1100px] sm:p-7">
+        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-[1100px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[28px] p-5 sm:max-h-[92dvh] sm:max-w-[1100px] sm:p-7 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:rounded-xl">
           <DialogHeader>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">
               Connected continent atlas
@@ -3726,9 +4022,8 @@ export default function FocusApp({
           >
             {BIOME_ATLAS.map((biome) => {
               const selected = worldDraft.biome === biome.id;
-              const progressForBiome = (dashboard?.biomes ?? guestBiomes)[
-                biome.id
-              ];
+              const progressForBiome = (progressDashboard?.biomes ??
+                guestBiomes)[biome.id];
               return (
                 <button
                   key={biome.id}
@@ -3737,7 +4032,7 @@ export default function FocusApp({
                   onClick={() =>
                     setWorldDraft(configForBiome(biome.id, worldDraft))
                   }
-                  className={`rounded-2xl border p-3 text-left transition ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-muted/35 hover:border-primary/55 hover:bg-muted'}`}
+                  className={`min-h-11 rounded-2xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-muted/35 hover:border-primary/55 hover:bg-muted'}`}
                 >
                   <span className="text-xl" aria-hidden="true">
                     {biome.icon}
@@ -3746,7 +4041,7 @@ export default function FocusApp({
                     {biome.name}
                   </span>
                   <span
-                    className={`mt-1 block text-[8px] leading-3 ${selected ? 'text-primary-foreground/75' : 'text-muted-foreground'}`}
+                    className={`mt-1 block text-[11px] leading-4 ${selected ? 'text-primary-foreground/75' : 'text-muted-foreground'}`}
                   >
                     {Math.min(
                       BIOME_COMPLETION_SESSIONS,
@@ -3788,13 +4083,13 @@ export default function FocusApp({
             <div className="grid grid-cols-3 gap-2 text-center sm:min-w-[310px]">
               <span className="rounded-xl bg-white/80 p-2">
                 <strong className="block text-sm">~440m</strong>
-                <small className="text-[8px] uppercase tracking-[0.1em] text-muted-foreground">
+                <small className="text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
                   connected world
                 </small>
               </span>
               <span className="rounded-xl bg-white/80 p-2">
                 <strong className="block text-sm">120</strong>
-                <small className="text-[8px] uppercase tracking-[0.1em] text-muted-foreground">
+                <small className="text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
                   total chapters
                 </small>
               </span>
@@ -3802,7 +4097,7 @@ export default function FocusApp({
                 <strong className="block text-sm">
                   {WORLD_COMBINATIONS.toLocaleString()}
                 </strong>
-                <small className="text-[8px] uppercase tracking-[0.1em] text-muted-foreground">
+                <small className="text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
                   ambience sets
                 </small>
               </span>
@@ -3818,7 +4113,7 @@ export default function FocusApp({
                 <legend className="sr-only">{group.label}</legend>
                 <div className="mb-3">
                   <p className="text-xs font-bold">{group.label}</p>
-                  <p className="mt-0.5 text-[9px] leading-4 text-muted-foreground">
+                  <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
                     {group.description}
                   </p>
                 </div>
@@ -3839,7 +4134,7 @@ export default function FocusApp({
                               }) as WorldConfig,
                           )
                         }
-                        className={`flex min-h-10 items-center gap-2 rounded-xl border px-3 py-2 text-[10px] font-semibold transition ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-card hover:border-primary/55 hover:bg-muted'}`}
+                        className={`flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-[10px] font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-card hover:border-primary/55 hover:bg-muted'}`}
                       >
                         <span className="text-sm" aria-hidden="true">
                           {option.icon}
@@ -3853,7 +4148,7 @@ export default function FocusApp({
             ))}
           </div>
 
-          <DialogFooter className="sticky -bottom-5 mt-1 -mx-5 -mb-5 border-t border-border/70 bg-background/95 px-5 py-3 backdrop-blur-md sm:-bottom-7 sm:-mx-7 sm:-mb-7 sm:px-7">
+          <DialogFooter className="sticky -bottom-5 mt-1 -mx-5 -mb-5 border-t border-border/70 bg-background/95 px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-md sm:-bottom-7 sm:-mx-7 sm:-mb-7 sm:px-7 sm:py-3">
             <Button
               type="button"
               variant="outline"
@@ -3876,7 +4171,7 @@ export default function FocusApp({
       </Dialog>
 
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <DialogContent className="max-h-[88vh] max-w-[900px] overscroll-contain overflow-y-auto rounded-[28px] p-5 sm:max-w-[900px] sm:p-7">
+        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-[900px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[28px] p-5 sm:max-h-[88dvh] sm:max-w-[900px] sm:p-7 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:rounded-xl">
           <DialogHeader>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">
               Pip’s complete construction ledger
@@ -3908,7 +4203,7 @@ export default function FocusApp({
                     {job.icon}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
                       Beat {String(index + 1).padStart(2, '0')}
                     </p>
                     <p className="truncate text-xs font-semibold">

@@ -153,7 +153,7 @@ function ProgressMeter({
   const percentage = clampPercent(value);
   return (
     <div className="min-w-0">
-      <div className="mb-1.5 flex min-w-0 items-center justify-between gap-3 text-[10px]">
+      <div className="mb-1.5 flex min-w-0 items-center justify-between gap-3 text-[11px]">
         <span className="truncate font-semibold text-muted-foreground">
           {label}
         </span>
@@ -197,7 +197,7 @@ function SectionHeading({
   return (
     <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0 max-w-3xl">
-        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">
+        <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-primary">
           {eyebrow}
         </p>
         <h3 className="mt-1 text-balance text-2xl font-semibold tracking-[-0.04em] text-foreground sm:text-3xl">
@@ -237,13 +237,13 @@ function ResourceShelf({
             {resource.icon}
           </span>
           <span className="min-w-0">
-            <span className="block truncate text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
+            <span className="block truncate text-[11px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
               {resource.label}
             </span>
             <span className="block text-sm font-semibold tabular-nums text-foreground">
               {resources[resource.id] ?? 0}
             </span>
-            <span className="mt-0.5 block text-[10px] leading-4 text-muted-foreground">
+            <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">
               {resource.detail}
             </span>
           </span>
@@ -431,7 +431,7 @@ export function LivingTownPanel({
                 </span>
               </div>
               <h4 className="mt-4 text-xs font-semibold">{item.label}</h4>
-              <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
+              <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
                 {item.detail}
               </p>
             </article>
@@ -449,7 +449,7 @@ export function LivingTownPanel({
               <Hammer className="size-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#50614b]">
+              <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-[#50614b]">
                 {townComplete
                   ? 'Town landmark complete'
                   : 'Pip is building now'}
@@ -512,7 +512,7 @@ export function LivingTownPanel({
                   {event.icon}
                 </span>
                 <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#ded5ff]">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#ded5ff]">
                     {event.kind === 'festival'
                       ? 'Town festival'
                       : 'World event'}
@@ -525,7 +525,7 @@ export function LivingTownPanel({
                   </p>
                 </div>
               </div>
-              <div className="mt-5 flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-white/12 pt-4 text-[10px]">
+              <div className="mt-5 flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-white/12 pt-4 text-[11px]">
                 <span className="flex min-w-0 items-center gap-1.5 text-white/70">
                   <CalendarDays
                     className="size-3.5 shrink-0"
@@ -566,7 +566,7 @@ export function LivingTownPanel({
         <div className="mb-3 flex items-end justify-between gap-3">
           <div>
             <h4 className="text-sm font-semibold">Town stores</h4>
-            <p className="mt-0.5 text-[10px] text-muted-foreground">
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
               Earned by focused sessions and quest rewards.
             </p>
           </div>
@@ -604,7 +604,7 @@ export function LivingTownPanel({
               <Building2 className="size-5" />
             </span>
             <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-primary">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-primary">
                 {townComplete
                   ? `All ${town.stages.length} chapters complete`
                   : `Active chapter ${currentStageIndex + 1}`}
@@ -617,7 +617,7 @@ export function LivingTownPanel({
               </p>
             </div>
           </div>
-          <span className="shrink-0 rounded-full bg-muted px-3 py-1.5 text-[10px] font-bold tabular-nums text-muted-foreground">
+          <span className="shrink-0 rounded-full bg-muted px-3 py-1.5 text-[11px] font-bold tabular-nums text-muted-foreground">
             {settlement.sessions} sessions · {settlement.minutes} min
           </span>
         </div>
@@ -641,7 +641,7 @@ export function LivingTownPanel({
         </div>
         {currentStage.unlocks.length ? (
           <div className="mt-5 rounded-xl bg-muted/55 p-4">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
               This chapter adds
             </p>
             <ul className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -714,15 +714,15 @@ export function LivingTownPanel({
                     <Hammer className="size-4" />
                   )}
                 </span>
-                <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
                   Chapter {index + 1}
                 </span>
               </div>
               <h4 className="mt-3 text-sm font-semibold">{stage.name}</h4>
-              <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
+              <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
                 {stage.detail}
               </p>
-              <p className="mt-3 text-[10px] font-semibold text-primary">
+              <p className="mt-3 text-[11px] font-semibold text-primary">
                 {complete
                   ? 'Built and inhabited'
                   : active
@@ -748,7 +748,7 @@ export function LivingTownPanel({
           action={
             <label
               htmlFor={finishedId}
-              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-border bg-card px-3 text-[10px] font-semibold text-muted-foreground"
+              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-border bg-card px-3 text-[11px] font-semibold text-muted-foreground"
             >
               Show claimed
               <Switch
@@ -764,7 +764,7 @@ export function LivingTownPanel({
         <article className="min-w-0 rounded-2xl border border-[#9dad91] bg-[#eef4e9] p-4 sm:p-5">
           <label
             htmlFor={`town-task-${instanceId}`}
-            className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#5f7456]"
+            className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#5f7456]"
           >
             What are you focusing on?
           </label>
@@ -783,7 +783,7 @@ export function LivingTownPanel({
             />
             <div
               id={taskStatusId}
-              className="flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-white/70 px-4 text-[10px] font-semibold text-[#64745f] sm:justify-start"
+              className="flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-white/70 px-4 text-[11px] font-semibold text-[#64745f] sm:justify-start"
               aria-live="polite"
             >
               {focusTaskDisabled
@@ -831,7 +831,7 @@ export function LivingTownPanel({
                         {questBiome.icon}
                       </span>
                       <div className="min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-primary">
+                        <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-primary">
                           {quest.kind} · {questBiome.name}
                         </p>
                         <h4 className="mt-1 text-balance text-sm font-semibold">
@@ -840,11 +840,11 @@ export function LivingTownPanel({
                       </div>
                     </div>
                     {questState.claimed ? (
-                      <span className="shrink-0 rounded-full bg-[#dce8d7] px-2.5 py-1 text-[10px] font-bold text-[#40593a]">
+                      <span className="shrink-0 rounded-full bg-[#dce8d7] px-2.5 py-1 text-[11px] font-bold text-[#40593a]">
                         Claimed
                       </span>
                     ) : questState.pinned ? (
-                      <span className="shrink-0 rounded-full bg-primary px-2.5 py-1 text-[10px] font-bold text-primary-foreground">
+                      <span className="shrink-0 rounded-full bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground">
                         Pinned
                       </span>
                     ) : null}
@@ -855,7 +855,7 @@ export function LivingTownPanel({
                       : `Reach town chapter ${quest.unlockStage + 1} to reveal this request.`}
                   </p>
                   {resident && unlocked ? (
-                    <p className="mt-2 flex items-center gap-1.5 text-[10px] font-semibold text-muted-foreground">
+                    <p className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
                       <MessageCircle className="size-3.5" aria-hidden="true" />
                       Requested by {resident.name}
                     </p>
@@ -911,7 +911,7 @@ export function LivingTownPanel({
                       return (
                         <span
                           key={reward.resource}
-                          className="rounded-full bg-muted px-2.5 py-1 text-[10px] font-semibold text-muted-foreground"
+                          className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-semibold text-muted-foreground"
                         >
                           {resource?.icon} +{reward.amount}{' '}
                           {resource?.label ?? reward.resource}
@@ -1008,7 +1008,7 @@ export function LivingTownPanel({
                       <h4 className="truncate text-base font-semibold">
                         {unlocked ? resident.name : 'Future neighbor'}
                       </h4>
-                      <p className="truncate text-[10px] font-semibold text-primary">
+                      <p className="truncate text-[11px] font-semibold text-primary">
                         {unlocked
                           ? resident.role
                           : `Arrives in chapter ${resident.unlockStage + 1}`}
@@ -1016,7 +1016,7 @@ export function LivingTownPanel({
                     </div>
                     {unlocked ? (
                       <span
-                        className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
                           resident.id === nearbyResidentId
                             ? 'bg-primary text-primary-foreground'
                             : 'bg-muted text-muted-foreground'
@@ -1039,7 +1039,7 @@ export function LivingTownPanel({
                 <>
                   <div className="mt-4 grid min-w-0 gap-2 sm:grid-cols-2">
                     <div className="min-w-0 rounded-xl bg-muted/55 p-3">
-                      <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                      <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
                         <Home className="size-3.5" aria-hidden="true" /> Home
                       </p>
                       <p className="mt-1 truncate text-xs font-semibold">
@@ -1047,7 +1047,7 @@ export function LivingTownPanel({
                       </p>
                     </div>
                     <div className="min-w-0 rounded-xl bg-muted/55 p-3">
-                      <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                      <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
                         <NeedIcon className="size-3.5" aria-hidden="true" />{' '}
                         Today’s need
                       </p>
@@ -1142,7 +1142,7 @@ export function LivingTownPanel({
                   </span>
                 </div>
                 <h4 className="mt-4 text-sm font-semibold">{row.label}</h4>
-                <p className="mt-1 min-h-10 text-[10px] leading-4 text-muted-foreground">
+                <p className="mt-1 min-h-10 text-[11px] leading-4 text-muted-foreground">
                   {row.detail}
                 </p>
                 <div className="mt-4">
@@ -1160,7 +1160,7 @@ export function LivingTownPanel({
         <article className="min-w-0 overflow-hidden rounded-2xl border border-[#9dad91] bg-[#eef4e9] p-5 sm:p-6">
           <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-center">
             <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#4d6544]">
+              <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-[#4d6544]">
                 Next ecological response
               </p>
               <h4 className="mt-1 text-balance text-xl font-semibold tracking-[-0.03em] text-[#31402e]">
@@ -1188,7 +1188,7 @@ export function LivingTownPanel({
                   <span className="block text-lg font-semibold tabular-nums text-[#344332]">
                     {clampPercent(row.value)}
                   </span>
-                  <span className="mt-0.5 block truncate text-[10px] font-bold uppercase tracking-[0.08em] text-[#4f604b]">
+                  <span className="mt-0.5 block truncate text-[11px] font-bold uppercase tracking-[0.08em] text-[#4f604b]">
                     {row.label}
                   </span>
                 </div>
@@ -1231,7 +1231,7 @@ export function LivingTownPanel({
                   <article className="min-w-0 flex-1 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5">
                     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-primary">
+                        <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-primary">
                           {entry.kind} · {entryBiome.name}
                         </p>
                         <h4 className="mt-1 text-balance text-sm font-semibold sm:text-base">
@@ -1240,7 +1240,7 @@ export function LivingTownPanel({
                       </div>
                       <time
                         dateTime={entry.at}
-                        className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-[10px] font-semibold text-muted-foreground"
+                        className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-[11px] font-semibold text-muted-foreground"
                       >
                         {formatChronicleTime(entry.at)}
                       </time>
@@ -1294,7 +1294,7 @@ export function LivingTownPanel({
             className="pointer-events-none absolute -right-10 -top-16 size-48 rounded-full border border-white/8 bg-white/4"
             aria-hidden="true"
           />
-          <p className="relative text-[10px] font-bold uppercase tracking-[0.2em] text-[#bfd1ad]">
+          <p className="relative text-[11px] font-bold uppercase tracking-[0.2em] text-[#bfd1ad]">
             Living Town
           </p>
           <DialogTitle className="relative text-balance text-2xl font-semibold tracking-[-0.045em] sm:text-3xl">
@@ -1346,7 +1346,7 @@ export function LivingTownPanel({
                   onClick={() => onTabChange(tab.id)}
                   onKeyDown={(event) => moveTabFocus(event, index)}
                   tabIndex={selected ? 0 : -1}
-                  className={`${NATIVE_CONTROL} flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-[10px] font-semibold ${
+                  className={`${NATIVE_CONTROL} flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold ${
                     selected
                       ? 'border-primary bg-primary text-primary-foreground shadow-sm'
                       : 'border-transparent text-muted-foreground hover:border-border hover:bg-card hover:text-foreground'

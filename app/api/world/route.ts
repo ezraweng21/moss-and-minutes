@@ -1,5 +1,10 @@
 import { getCurrentUser } from '@/app/auth';
-import { normalizeWorldSystemState } from '@/components/world-systems';
+import { advanceLivingTownAfterSession } from '@/components/living-town';
+import {
+  normalizeWorldSystemState,
+  type WorldSystemState,
+} from '@/components/world-systems';
+import { BIOME_BY_ID, type BiomeId } from '@/components/world-config';
 import { getD1 } from '@/db';
 
 export const dynamic = 'force-dynamic';
@@ -12,7 +17,14 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 type AuthenticatedUser = NonNullable<
   Awaited<ReturnType<typeof getCurrentUser>>
 >;
-type WorldStateRow = { state_json: string };
+type WorldStateRow = { state_json: string; updated_at: string };
+type RecoverableSessionRow = {
+  id: string;
+  biome: string;
+  focus_minutes: number;
+  task_title: string | null;
+  completed_at: string;
+};
 
 class RequestBodyError extends Error {
   status: number;
@@ -21,6 +33,13 @@ class RequestBodyError extends Error {
     super(message);
     this.name = 'RequestBodyError';
     this.status = status;
+  }
+}
+
+class StoredStateError extends Error {
+  constructor() {
+    super('Stored world state is not valid JSON.');
+    this.name = 'StoredStateError';
   }
 }
 
@@ -51,6 +70,21 @@ async function ensureSchema() {
       user_id TEXT PRIMARY KEY NOT NULL,
       state_json TEXT NOT NULL,
       updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
+    )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS focus_sessions (
+      id TEXT PRIMARY KEY NOT NULL,
+      user_id TEXT NOT NULL,
+      duration_seconds INTEGER NOT NULL,
+      focus_minutes INTEGER NOT NULL,
+      xp_earned INTEGER NOT NULL,
+      details_built INTEGER DEFAULT 24 NOT NULL,
+      mode TEXT DEFAULT 'focus' NOT NULL,
+      biome TEXT DEFAULT 'meadow' NOT NULL,
+      task_title TEXT,
+      town_summary TEXT,
+      date_key TEXT NOT NULL,
+      completed_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
     )`),
     ])
@@ -84,15 +118,87 @@ function parseStoredState(value: string | null | undefined) {
   try {
     return normalizeWorldSystemState(JSON.parse(value));
   } catch {
-    return normalizeWorldSystemState(null);
+    throw new StoredStateError();
   }
+}
+
+async function findUnrecognizedSessionIds(
+  userId: string,
+  sessionIds: string[],
+) {
+  if (sessionIds.length === 0) return [];
+  const storedRow = await getD1()
+    .prepare('SELECT state_json FROM world_state WHERE user_id = ?')
+    .bind(userId)
+    .first<{ state_json: string }>();
+  let previouslySaved = new Set<string>();
+  if (storedRow?.state_json) {
+    try {
+      previouslySaved = new Set(
+        normalizeWorldSystemState(JSON.parse(storedRow.state_json)).livingTown
+          .recentSessionIds,
+      );
+    } catch {
+      // A clean incoming state can still recover a malformed stored document.
+    }
+  }
+  const placeholders = sessionIds.map(() => '?').join(', ');
+  const result = await getD1()
+    .prepare(
+      `SELECT id FROM focus_sessions WHERE user_id = ? AND id IN (${placeholders})`,
+    )
+    .bind(userId, ...sessionIds)
+    .all<{ id: string }>();
+  const known = new Set((result.results ?? []).map((row) => row.id));
+  return sessionIds.filter((id) => !known.has(id) && !previouslySaved.has(id));
+}
+
+async function recoverMissingTownSessions(
+  userId: string,
+  value: WorldSystemState,
+) {
+  const result = await getD1()
+    .prepare(`SELECT id, biome, focus_minutes, task_title, completed_at
+      FROM (
+        SELECT id, biome, focus_minutes, task_title, completed_at
+        FROM focus_sessions
+        WHERE user_id = ? AND town_summary IS NOT NULL
+        ORDER BY completed_at DESC, id DESC
+        LIMIT 64
+      )
+      ORDER BY completed_at ASC, id ASC`)
+    .bind(userId)
+    .all<RecoverableSessionRow>();
+  let state = value;
+  let recoveredSessions = 0;
+  for (const row of result.results ?? []) {
+    if (
+      state.livingTown.recentSessionIds.includes(row.id) ||
+      !Object.hasOwn(BIOME_BY_ID, row.biome)
+    )
+      continue;
+    const recovered = advanceLivingTownAfterSession(state.livingTown, {
+      biome: row.biome as BiomeId,
+      minutes: row.focus_minutes,
+      sessionId: row.id,
+      completedAt: row.completed_at,
+      taskTitle: row.task_title ?? undefined,
+    });
+    if (recovered.duplicate) continue;
+    state = { ...state, livingTown: recovered.state };
+    recoveredSessions += 1;
+  }
+  return { state, recoveredSessions };
 }
 
 async function readBoundJson(request: Request): Promise<unknown> {
   const announcedLength = request.headers.get('content-length');
   if (announcedLength) {
     const bytes = Number(announcedLength);
-    if (Number.isFinite(bytes) && bytes > MAX_INPUT_BYTES) {
+    if (!Number.isFinite(bytes) || bytes < 0) {
+      throw new RequestBodyError('Invalid Content-Length header.');
+    }
+    if (bytes > MAX_INPUT_BYTES) {
       throw new RequestBodyError(
         'World state is too large. Keep the request under 64 KB.',
         413,
@@ -138,7 +244,16 @@ async function readBoundJson(request: Request): Promise<unknown> {
 }
 
 export async function GET(request: Request) {
-  const user = await getCurrentUser(request);
+  let user: Awaited<ReturnType<typeof getCurrentUser>>;
+  try {
+    user = await getCurrentUser(request);
+  } catch (error) {
+    console.error('Unable to validate the world session.', error);
+    return Response.json(
+      { error: 'Your account session could not be checked right now.' },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
   if (!user) {
     return Response.json(
       { error: 'Sign in to load your saved world.' },
@@ -150,24 +265,47 @@ export async function GET(request: Request) {
     await ensureSchema();
     await ensurePlayer(user);
     const row = await getD1()
-      .prepare('SELECT state_json FROM world_state WHERE user_id = ?')
+      .prepare(
+        'SELECT state_json, updated_at FROM world_state WHERE user_id = ?',
+      )
       .bind(user.userId)
       .first<WorldStateRow>();
+    const recovered = await recoverMissingTownSessions(
+      user.userId,
+      parseStoredState(row?.state_json),
+    );
     return Response.json(
-      { state: parseStoredState(row?.state_json) },
+      {
+        state: recovered.state,
+        savedAt: row?.updated_at ?? null,
+        recoveredSessions: recovered.recoveredSessions,
+      },
       { headers: NO_STORE_HEADERS },
     );
   } catch (error) {
     console.error('Unable to load world state.', error);
+    const message =
+      error instanceof StoredStateError
+        ? 'Your saved world needs recovery and was left untouched. Please try again before making changes.'
+        : 'Your saved world could not be loaded right now.';
     return Response.json(
-      { error: 'Your saved world could not be loaded right now.' },
+      { error: message },
       { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }
 
 export async function PUT(request: Request) {
-  const user = await getCurrentUser(request);
+  let user: Awaited<ReturnType<typeof getCurrentUser>>;
+  try {
+    user = await getCurrentUser(request);
+  } catch (error) {
+    console.error('Unable to validate the world session.', error);
+    return Response.json(
+      { error: 'Your account session could not be checked right now.' },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
   if (!user) {
     return Response.json(
       { error: 'Sign in to save your world.' },
@@ -216,6 +354,21 @@ export async function PUT(request: Request) {
   try {
     await ensureSchema();
     await ensurePlayer(user);
+    const unknownSessionIds = await findUnrecognizedSessionIds(
+      user.userId,
+      state.livingTown.recentSessionIds,
+    );
+    if (unknownSessionIds.length > 0) {
+      return Response.json(
+        {
+          error:
+            'This world contains an unfinished focus session. Finish syncing progress, then try again.',
+          code: 'session_not_synced',
+          retryable: true,
+        },
+        { status: 409, headers: NO_STORE_HEADERS },
+      );
+    }
     const updatedAt = new Date().toISOString();
     await getD1()
       .prepare(`INSERT INTO world_state (user_id, state_json, updated_at)

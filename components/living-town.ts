@@ -2364,7 +2364,9 @@ export function talkToResident(
     RESIDENT_CONVERSATION_LINES[
       hashString(`${resident.id}:${day}`) % RESIDENT_CONVERSATION_LINES.length
     ];
-  if (lastTalkDay === day) {
+  // Treat a future timestamp as already used as well. This keeps a clock
+  // rollback or a malformed synced value from granting repeated daily XP.
+  if (lastTalkDay && lastTalkDay >= day) {
     return {
       state,
       talked: false,

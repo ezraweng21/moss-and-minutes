@@ -283,6 +283,18 @@ function boundedMeter(value: unknown) {
   return Math.min(1, Math.max(0, Number(value) || 0));
 }
 
+function normalizeStableId(value: unknown) {
+  if (typeof value !== 'string') return null;
+  const id = value.trim();
+  return id.length <= 100 && /^[a-z0-9][a-z0-9:_-]*$/i.test(id) ? id : null;
+}
+
+function normalizeIsoDate(value: unknown) {
+  if (typeof value !== 'string' || value.length > 40) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
 export function normalizeWorldSystemState(value: unknown): WorldSystemState {
   const fallback = createDefaultWorldSystemState();
   if (!value || typeof value !== 'object') return fallback;
@@ -305,14 +317,13 @@ export function normalizeWorldSystemState(value: unknown): WorldSystemState {
   const decorationPlots = new Set<string>();
   const decorations = Array.isArray(candidate.decorations)
     ? candidate.decorations
-        .filter((item): item is DecorationPlacement => {
+        .flatMap((item): DecorationPlacement[] => {
+          const id = normalizeStableId(item?.id);
+          const placedAt = normalizeIsoDate(item?.placedAt);
           if (
             !item ||
-            typeof item.id !== 'string' ||
-            item.id.length === 0 ||
-            item.id.length > 100 ||
-            typeof item.placedAt !== 'string' ||
-            item.placedAt.length > 40 ||
+            !id ||
+            !placedAt ||
             !Number.isInteger(item.slot) ||
             item.slot < 0 ||
             item.slot >= 12 ||
@@ -320,13 +331,20 @@ export function normalizeWorldSystemState(value: unknown): WorldSystemState {
             typeof item.biome !== 'string' ||
             !Object.hasOwn(BIOME_BY_ID, item.biome)
           )
-            return false;
+            return [];
           const plotKey = `${item.biome}:${item.slot}`;
-          if (decorationIds.has(item.id) || decorationPlots.has(plotKey))
-            return false;
-          decorationIds.add(item.id);
+          if (decorationIds.has(id) || decorationPlots.has(plotKey)) return [];
+          decorationIds.add(id);
           decorationPlots.add(plotKey);
-          return true;
+          return [
+            {
+              biome: item.biome,
+              id,
+              kind: item.kind,
+              placedAt,
+              slot: item.slot,
+            },
+          ];
         })
         .slice(0, 120)
     : [];

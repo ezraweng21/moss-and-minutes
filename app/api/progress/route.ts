@@ -1,6 +1,11 @@
 import { getCurrentUser } from '@/app/auth';
 import { normalizeWorldSystemState } from '@/components/world-systems';
 import { getD1 } from '@/db';
+import {
+  currentStreakDays,
+  normalizeSessionId,
+  parseRecentDateKey,
+} from '@/lib/progress-integrity';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +32,10 @@ const BIOMES = [
 const DEFAULT_BIOME = 'meadow';
 const DETAILS_PER_SESSION = 24;
 const MAX_WORLD_STATE_BYTES = 64 * 1024;
+const MAX_PROGRESS_INPUT_BYTES = MAX_WORLD_STATE_BYTES + 8 * 1024;
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
 const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
 
 type Biome = (typeof BIOMES)[number];
 type BiomeStats = { sessions: number; minutes: number; details: number };
@@ -46,6 +54,25 @@ type PlayerRow = {
   secrets_found: string;
   last_session_date: string | null;
 };
+
+type ExistingSessionRow = {
+  user_id: string;
+  duration_seconds: number;
+  biome: string;
+  task_title: string | null;
+  town_summary: string | null;
+  date_key: string;
+};
+
+class RequestBodyError extends Error {
+  status: number;
+
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = 'RequestBodyError';
+    this.status = status;
+  }
+}
 
 let schemaReady: Promise<void> | null = null;
 
@@ -223,14 +250,64 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function cleanOptionalText(value: unknown, limit: number) {
   if (typeof value !== 'string') return null;
-  const clean = Array.from(value, (character) => {
-    const code = character.charCodeAt(0);
-    return code < 32 || code === 127 ? ' ' : character;
-  })
-    .join('')
+  const clean = value
+    .normalize('NFKC')
+    .replace(/\p{Cc}/gu, ' ')
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/[<>]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   return clean ? clean.slice(0, limit) : null;
+}
+
+async function readBoundJson(request: Request): Promise<unknown> {
+  const announcedLength = request.headers.get('content-length');
+  if (announcedLength) {
+    const bytes = Number(announcedLength);
+    if (!Number.isFinite(bytes) || bytes < 0)
+      throw new RequestBodyError('Invalid Content-Length header.');
+    if (bytes > MAX_PROGRESS_INPUT_BYTES) {
+      throw new RequestBodyError(
+        'Progress update is too large. Keep the request under 72 KB.',
+        413,
+      );
+    }
+  }
+  if (!request.body)
+    throw new RequestBodyError('A JSON request body is required.');
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > MAX_PROGRESS_INPUT_BYTES) {
+        await reader.cancel();
+        throw new RequestBodyError(
+          'Progress update is too large. Keep the request under 72 KB.',
+          413,
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return JSON.parse(decoder.decode(bytes));
+  } catch {
+    throw new RequestBodyError('Request body must be valid UTF-8 JSON.');
+  }
 }
 
 async function ensurePlayer(
@@ -313,7 +390,10 @@ async function dashboard(
       title: titleForLevel(level),
       xpIntoLevel: player.xp - currentFloor,
       xpForNextLevel: nextFloor - currentFloor,
-      streakDays: player.streak_days,
+      streakDays: currentStreakDays(
+        player.last_session_date,
+        player.streak_days,
+      ),
       longestStreak: player.longest_streak,
       totalSessions: player.total_sessions,
       totalMinutes: player.total_minutes,
@@ -333,46 +413,96 @@ async function dashboard(
 }
 
 export async function GET(request: Request) {
-  const user = await getCurrentUser(request);
+  let user: Awaited<ReturnType<typeof getCurrentUser>>;
+  try {
+    user = await getCurrentUser(request);
+  } catch (error) {
+    console.error('Unable to validate the progress session.', error);
+    return Response.json(
+      { error: 'Your account session could not be checked right now.' },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
   if (!user)
     return Response.json(
       { error: 'Sign in to see your progress.' },
-      { status: 401 },
+      { status: 401, headers: NO_STORE_HEADERS },
     );
-  await ensureSchema();
-  await ensurePlayer(user);
-  return Response.json(await dashboard(user), {
-    headers: { 'Cache-Control': 'no-store' },
-  });
+  try {
+    await ensureSchema();
+    await ensurePlayer(user);
+    return Response.json(await dashboard(user), {
+      headers: NO_STORE_HEADERS,
+    });
+  } catch (error) {
+    console.error('Unable to load progress.', error);
+    return Response.json(
+      { error: 'Your progress could not be loaded right now.' },
+      { status: 500, headers: NO_STORE_HEADERS },
+    );
+  }
 }
 
 export async function POST(request: Request) {
-  const user = await getCurrentUser(request);
+  let user: Awaited<ReturnType<typeof getCurrentUser>>;
+  try {
+    user = await getCurrentUser(request);
+  } catch (error) {
+    console.error('Unable to validate the progress session.', error);
+    return Response.json(
+      { error: 'Your account session could not be checked right now.' },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
   if (!user)
     return Response.json(
       { error: 'Sign in to save progress.' },
-      { status: 401 },
+      { status: 401, headers: NO_STORE_HEADERS },
     );
-  await ensureSchema();
-  await ensurePlayer(user);
-  const body = (await request.json().catch(() => null)) as Record<
-    string,
-    unknown
-  > | null;
-  if (!body)
+  try {
+    await ensureSchema();
+    await ensurePlayer(user);
+  } catch (error) {
+    console.error('Unable to prepare progress storage.', error);
+    return Response.json(
+      { error: 'Progress storage is temporarily unavailable.' },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
+  let rawBody: unknown;
+  try {
+    rawBody = await readBoundJson(request);
+  } catch (error) {
+    if (error instanceof RequestBodyError) {
+      return Response.json(
+        { error: error.message },
+        { status: error.status, headers: NO_STORE_HEADERS },
+      );
+    }
+    return Response.json(
+      { error: 'Progress update could not be read.' },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
+  }
+  if (!isRecord(rawBody))
     return Response.json(
       { error: 'Invalid progress update.' },
-      { status: 400 },
+      { status: 400, headers: NO_STORE_HEADERS },
     );
+  const body = rawBody;
 
-  const db = getD1();
-  if (body.kind === 'secret') {
-    const secretId = typeof body.secretId === 'string' ? body.secretId : '';
-    if (!SECRET_IDS.includes(secretId))
-      return Response.json({ error: 'Unknown secret.' }, { status: 400 });
-    const updatedAt = new Date().toISOString();
-    const result = await db
-      .prepare(`UPDATE players SET
+  try {
+    const db = getD1();
+    if (body.kind === 'secret') {
+      const secretId = typeof body.secretId === 'string' ? body.secretId : '';
+      if (!SECRET_IDS.includes(secretId))
+        return Response.json(
+          { error: 'Unknown secret.' },
+          { status: 400, headers: NO_STORE_HEADERS },
+        );
+      const updatedAt = new Date().toISOString();
+      const result = await db
+        .prepare(`UPDATE players SET
         secrets_found = json_insert(
           CASE WHEN json_valid(secrets_found) THEN secrets_found ELSE '[]' END,
           '$[#]', ?
@@ -388,111 +518,176 @@ export async function POST(request: Request) {
           )
           WHERE value = ?
         )`)
-      .bind(secretId, updatedAt, user.userId, secretId)
-      .run();
-    const award = result.meta.changes
-      ? { xp: 15, label: 'Secret discovered' }
-      : undefined;
-    return Response.json(await dashboard(user, award));
-  }
+        .bind(secretId, updatedAt, user.userId, secretId)
+        .run();
+      const award = result.meta.changes
+        ? { xp: 15, label: 'Secret discovered' }
+        : undefined;
+      return Response.json(await dashboard(user, award), {
+        headers: NO_STORE_HEADERS,
+      });
+    }
 
-  const sessionId =
-    typeof body.sessionId === 'string' ? body.sessionId.slice(0, 80) : '';
-  const dateKey =
-    typeof body.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dateKey)
-      ? body.dateKey
-      : '';
-  const durationSeconds = Number(body.durationSeconds);
-  const mode = body.mode === 'focus' ? 'focus' : '';
-  const biome = body.biome === undefined ? DEFAULT_BIOME : body.biome;
-  const taskTitle = cleanOptionalText(body.taskTitle, 100);
-  const townSummary = cleanOptionalText(body.townSummary, 240);
-  if (
-    !sessionId ||
-    !dateKey ||
-    !mode ||
-    !Number.isFinite(durationSeconds) ||
-    durationSeconds < 60 ||
-    durationSeconds > 10_800
-  ) {
-    return Response.json({ error: 'Invalid focus session.' }, { status: 400 });
-  }
-  if (!isBiome(biome))
-    return Response.json({ error: 'Unknown biome.' }, { status: 400 });
-  let worldStateJson: string | null = null;
-  if (body.worldState !== undefined) {
-    if (!isRecord(body.worldState)) {
+    const sessionId = normalizeSessionId(body.sessionId);
+    const dateKey = parseRecentDateKey(body.dateKey);
+    const durationSeconds = body.durationSeconds;
+    const mode = body.mode === 'focus' ? 'focus' : '';
+    const biome = body.biome === undefined ? DEFAULT_BIOME : body.biome;
+    const taskTitle = cleanOptionalText(body.taskTitle, 100);
+    const townSummary = cleanOptionalText(body.townSummary, 240);
+    if (
+      !sessionId ||
+      !dateKey ||
+      !mode ||
+      body.kind !== 'session' ||
+      typeof durationSeconds !== 'number' ||
+      !Number.isInteger(durationSeconds) ||
+      durationSeconds < 60 ||
+      durationSeconds > 10_800
+    ) {
       return Response.json(
-        { error: 'World state must be a JSON object.' },
-        { status: 400 },
+        { error: 'Invalid focus session.' },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
-    worldStateJson = JSON.stringify(normalizeWorldSystemState(body.worldState));
-    if (encoder.encode(worldStateJson).byteLength > MAX_WORLD_STATE_BYTES) {
+    if (!isBiome(biome))
       return Response.json(
-        { error: 'Normalized world state is too large to save.' },
-        { status: 413 },
+        { error: 'Unknown biome.' },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
+    let worldStateJson: string | null = null;
+    if (body.worldState !== undefined) {
+      if (!isRecord(body.worldState)) {
+        return Response.json(
+          { error: 'World state must be a JSON object.' },
+          { status: 400, headers: NO_STORE_HEADERS },
+        );
+      }
+      const normalizedWorldState = normalizeWorldSystemState(body.worldState);
+      if (
+        !normalizedWorldState.livingTown.recentSessionIds.includes(sessionId) ||
+        !normalizedWorldState.livingTown.chronicle.some(
+          (entry) =>
+            entry.id === `session-${sessionId}` && entry.biome === biome,
+        )
+      ) {
+        return Response.json(
+          {
+            error: 'World state does not include this completed session.',
+            code: 'session_state_mismatch',
+            retryable: false,
+          },
+          { status: 409, headers: NO_STORE_HEADERS },
+        );
+      }
+      if (!townSummary) {
+        return Response.json(
+          {
+            error:
+              'A town summary is required when saving session-built world state.',
+            code: 'session_state_mismatch',
+            retryable: false,
+          },
+          { status: 409, headers: NO_STORE_HEADERS },
+        );
+      }
+      worldStateJson = JSON.stringify(normalizedWorldState);
+      if (encoder.encode(worldStateJson).byteLength > MAX_WORLD_STATE_BYTES) {
+        return Response.json(
+          { error: 'Normalized world state is too large to save.' },
+          { status: 413, headers: NO_STORE_HEADERS },
+        );
+      }
     }
-  }
-  const focusMinutes = Math.max(1, Math.round(durationSeconds / 60));
-  const xpEarned = Math.min(1600, focusMinutes * 12 + 50);
-  const completedAt = new Date().toISOString();
+    const focusMinutes = Math.max(1, Math.round(durationSeconds / 60));
+    const xpEarned = Math.min(1600, focusMinutes * 12 + 50);
+    const completedAt = new Date().toISOString();
 
-  const insertSession = db
-    .prepare(`INSERT INTO focus_sessions
+    const insertSession = db
+      .prepare(`INSERT INTO focus_sessions
       (id, user_id, duration_seconds, focus_minutes, xp_earned, details_built, mode, biome, task_title, town_summary, date_key, completed_at)
       VALUES (?, ?, ?, ?, ?, ${DETAILS_PER_SESSION}, 'focus', ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO NOTHING`)
-    .bind(
-      sessionId,
-      user.userId,
-      Math.round(durationSeconds),
-      focusMinutes,
-      xpEarned,
-      biome,
-      taskTitle,
-      townSummary,
-      dateKey,
-      completedAt,
-    );
-  const result = worldStateJson
-    ? (
-        await db.batch([
-          insertSession,
-          db
-            .prepare(`INSERT INTO world_state (user_id, state_json, updated_at)
+      .bind(
+        sessionId,
+        user.userId,
+        durationSeconds,
+        focusMinutes,
+        xpEarned,
+        biome,
+        taskTitle,
+        townSummary,
+        dateKey,
+        completedAt,
+      );
+    const result = worldStateJson
+      ? (
+          await db.batch([
+            insertSession,
+            db
+              .prepare(`INSERT INTO world_state (user_id, state_json, updated_at)
             SELECT ?, ?, ?
             WHERE changes() = 1
             ON CONFLICT(user_id) DO UPDATE SET
               state_json = excluded.state_json,
               updated_at = excluded.updated_at
             WHERE world_state.updated_at <= excluded.updated_at`)
-            .bind(user.userId, worldStateJson, completedAt),
-        ])
-      )[0]
-    : await insertSession.run();
+              .bind(user.userId, worldStateJson, completedAt),
+          ])
+        )[0]
+      : await insertSession.run();
 
-  if (!result) throw new Error('Session update did not return a result.');
+    if (!result) throw new Error('Session update did not return a result.');
 
-  if (!result.meta.changes) {
-    const existing = await db
-      .prepare('SELECT user_id FROM focus_sessions WHERE id = ?')
-      .bind(sessionId)
-      .first<{ user_id: string }>();
-    if (existing?.user_id !== user.userId) {
-      return Response.json(
-        { error: 'That session identifier is already in use.' },
-        { status: 409 },
-      );
+    if (!result.meta.changes) {
+      const existing = await db
+        .prepare(`SELECT user_id, duration_seconds, biome, task_title, town_summary, date_key
+        FROM focus_sessions WHERE id = ?`)
+        .bind(sessionId)
+        .first<ExistingSessionRow>();
+      if (existing?.user_id !== user.userId) {
+        return Response.json(
+          {
+            error: 'That session identifier is already in use.',
+            code: 'session_id_conflict',
+            retryable: false,
+          },
+          { status: 409, headers: NO_STORE_HEADERS },
+        );
+      }
+      if (
+        existing.duration_seconds !== durationSeconds ||
+        existing.biome !== biome ||
+        existing.task_title !== taskTitle ||
+        existing.town_summary !== townSummary ||
+        existing.date_key !== dateKey
+      ) {
+        return Response.json(
+          {
+            error: 'That session identifier belongs to a different session.',
+            code: 'session_payload_conflict',
+            retryable: false,
+          },
+          { status: 409, headers: NO_STORE_HEADERS },
+        );
+      }
+      return Response.json(await dashboard(user), {
+        headers: NO_STORE_HEADERS,
+      });
     }
-    return Response.json(await dashboard(user));
-  }
 
-  return Response.json(
-    await dashboard(user, {
-      xp: xpEarned,
-      label: `${focusMinutes} focused minutes`,
-    }),
-  );
+    return Response.json(
+      await dashboard(user, {
+        xp: xpEarned,
+        label: `${focusMinutes} focused minutes`,
+      }),
+      { headers: NO_STORE_HEADERS },
+    );
+  } catch (error) {
+    console.error('Unable to save progress.', error);
+    return Response.json(
+      { error: 'Your progress could not be saved right now.' },
+      { status: 500, headers: NO_STORE_HEADERS },
+    );
+  }
 }

@@ -7,7 +7,7 @@ Moss & Minutes is a focus timer that grows one detailed, explorable storybook co
 - World: one connected, bounded continent roughly 440 metres across
 - Exploration: responsive desktop and touch controls, walk/run movement, first person, and a living day/night cycle
 - Living systems: persistent town projects, resources, residents and bonds, quests, ecology, festivals, seasons, wildlife, transit, decorating, photo mode, build replay, and optional local spirits
-- Persistence: Cloudflare D1 for signed-in accounts, browser `localStorage` for guests
+- Persistence: Cloudflare D1 for signed-in accounts; a full local yearbook, XP profile, recent memories, and world state in browser `localStorage` for guests
 - Authentication: private Google OpenID Connect flow, once configured
 
 The repository can be private while the Worker URL remains reachable on the web. Repository privacy does not make the website itself private. The current application limits saved accounts with `ALLOWED_EMAILS`; use Cloudflare Access as an additional front-door login if the entire page must be hidden from the public.
@@ -167,7 +167,7 @@ The `/api/progress` dashboard response always zero-fills all ten district record
 
 ### Guests
 
-The timer, atlas, previews, first-person exploration, per-district chapters, Living Town, seasons, sightings, and decorations work without signing in. Guest district totals and world-system state are saved in that browser's `localStorage`. Guest state does not sync across browsers or devices, and clearing site data removes it.
+The timer, atlas, previews, first-person exploration, per-district chapters, Living Town, seasons, sightings, and decorations work without signing in. A guest's district totals, XP and level, streak activity, 365-day yearbook, discoveries, eight recent focus memories, and world-system state are saved in that browser's `localStorage`. Older biome-only guest saves migrate into the complete local profile automatically. Guest sessions and discoveries are idempotent and size-bounded, but they do not sync across browsers or devices; clearing site data removes them.
 
 ## Local development
 
@@ -286,6 +286,7 @@ For a custom hostname, add a Workers custom domain in Cloudflare, register its e
 npm run dev                 # Workers-compatible local development
 npm run build               # production build
 npm run preview             # preview the built Worker locally
+npm test                    # core progression and world-state invariants
 npm run lint                # source lint
 npm run db:generate         # generate a Drizzle migration
 npm run db:migrate:local    # apply migrations to local D1 state
@@ -307,6 +308,8 @@ npm run deploy              # build and deploy to Cloudflare Workers
 - Seeds vary deterministic terrain and placements across the whole continent, but custom seeds are not separate save slots and are not currently persisted as independent worlds.
 - The twelve-chapter cap applies independently to each district's visual construction progress. Account totals continue beyond twelve sessions in a district.
 - Signed-in progress depends on D1 and correctly configured Google OAuth. Guest progress is local to one browser and is not a substitute for account sync.
+- Guest progress is not automatically merged into an account after Google sign-in yet. Add an explicit, reviewable guest-to-account import before enabling OAuth for regular use.
+- A running or paused timer survives background-tab throttling accurately, but an accidental full page reload still resets that unfinished timer. Active-session recovery and offline completion retry are high-priority reliability upgrades.
 - Signed-in world snapshots are protected against duplicate session IDs and older requests arriving late. Two different active tabs or devices can still begin from the same snapshot and complete different sessions; until world-state revision merging is added, use one active focus timer per account at a time.
 - WebGL and a reasonably modern GPU/browser are required. Dense ecology, shadows, weather particles, and antialiasing are capped on smaller screens, but low-end devices may still need the **Quiet** density setting.
 - Residents now have persistent bonds, daily conversations, authored homes, stage-based arrivals, and quest relationships. They do not yet have free-form branching dialogue, personal inventories, autonomous household economies, or a fully simulated social network. Transit follows four fixed routes rather than a general routing network.

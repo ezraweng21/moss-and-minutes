@@ -481,7 +481,7 @@ export function AtlasMap({
         className={
           compact
             ? 'sr-only'
-            : 'absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-white/45 bg-[#f8f1d9]/92 px-3 py-2 text-[9px] font-bold text-[#31483f] shadow-md backdrop-blur-sm sm:left-4 sm:top-4 sm:text-[10px]'
+            : 'pointer-events-none absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-white/45 bg-[#f8f1d9]/92 px-3 py-2 text-[11px] font-bold text-[#31483f] shadow-md backdrop-blur-sm sm:left-4 sm:top-4'
         }
       >
         <span className="flex items-center gap-1.5">
@@ -887,7 +887,7 @@ export function AtlasMap({
         <g aria-label="Selectable biome territories">
           {points.map((point) => {
             const biomeProgress = safeProgress(progress, point.biome.id);
-            const hitSize = compact ? 120 : 94;
+            const hitSize = compact ? 180 : 140;
             return (
               <foreignObject
                 key={`control-${point.biome.id}`}
@@ -1027,7 +1027,7 @@ export function AtlasMap({
           <span className="min-w-0 truncate text-[11px] font-extrabold tracking-[-0.01em]">
             {selectedBiome.icon} {selectedBiome.name}
           </span>
-          <span className="shrink-0 rounded-full bg-[#f6d66c]/15 px-2 py-1 text-[9px] font-bold text-[#f6d66c]">
+          <span className="shrink-0 rounded-full bg-[#f6d66c]/15 px-2 py-1 text-[11px] font-bold text-[#f6d66c]">
             {Math.min(CHAPTERS_PER_BIOME, selectedProgress.sessions)}/
             {CHAPTERS_PER_BIOME} chapters
           </span>
