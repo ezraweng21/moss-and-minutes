@@ -79,13 +79,11 @@ type EcoDatum = {
 };
 
 type ChunkRecord = {
-  createdAt: number;
   cx: number;
   cz: number;
   flowers: EcoDatum[];
   group: THREE.Group;
   key: string;
-  material: THREE.MeshStandardMaterial;
   puddles: ClimateDatum[];
   rocks: EcoDatum[];
   snowPatches: ClimateDatum[];
@@ -147,6 +145,7 @@ type DistrictInterior = {
 
 type ClimateDatum = {
   biome: BiomeId;
+  id: string;
   rotation: number;
   scale: number;
   x: number;
@@ -156,6 +155,8 @@ type ClimateDatum = {
 
 type NpcRig = {
   biome: BiomeId;
+  centerX: number;
+  centerZ: number;
   id: string;
   label: HTMLDivElement;
   phase: number;
@@ -190,11 +191,11 @@ const CHUNK_SIZE = 24;
 const CHUNK_SEGMENTS = 17;
 const FIXED_CHUNK_RADIUS = 9;
 const MAP_HALF_EXTENT = CHUNK_SIZE * (FIXED_CHUNK_RADIUS + 0.38);
-const MAX_TREES = 2600;
-const MAX_FLOWERS = 6000;
-const MAX_ROCKS = 2000;
-const MAX_SNOW_PATCHES = 900;
-const MAX_PUDDLES = 480;
+const MAX_TREES = 1400;
+const MAX_FLOWERS = 2800;
+const MAX_ROCKS = 900;
+const MAX_SNOW_PATCHES = 300;
+const MAX_PUDDLES = 160;
 const TOWN_CENTER_X = 2;
 const TOWN_CENTER_Z = -0.5;
 const HERO_CENTER_X = 8.6;
@@ -1017,18 +1018,17 @@ export function InfiniteWorld({
     );
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !mobile,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true,
       stencil: false,
     });
     renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio, mobile ? 1.5 : 1.8),
+      Math.min(window.devicePixelRatio, mobile ? 1 : 1.25),
     );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = config.time === 'night' ? 1.08 : 1.02;
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = false;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.domElement.setAttribute('role', 'img');
@@ -1071,8 +1071,8 @@ export function InfiniteWorld({
     scene.add(hemisphere);
     const sun = new THREE.DirectionalLight(light.sun, light.sunIntensity);
     sun.position.set(-18, 26, 14);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
+    sun.castShadow = false;
+    sun.shadow.mapSize.set(512, 512);
     sun.shadow.camera.left = -38;
     sun.shadow.camera.right = 38;
     sun.shadow.camera.top = 38;
@@ -1597,6 +1597,10 @@ export function InfiniteWorld({
     let activeSnowPatches: ClimateDatum[] = [];
     let activePuddles: ClimateDatum[] = [];
     let ecologyDirty = true;
+    const terrainMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.97,
+    });
 
     function chunkKey(cx: number, cz: number) {
       return `${cx},${cz}`;
@@ -1731,17 +1735,11 @@ export function InfiniteWorld({
       geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
       geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geometry.computeBoundingSphere();
-      const material = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.97,
-        transparent: true,
-        opacity: 0,
-      });
-      const terrain = new THREE.Mesh(geometry, material);
+      const terrain = new THREE.Mesh(geometry, terrainMaterial);
       terrain.receiveShadow = true;
-      terrain.castShadow = Math.abs(cx) <= 1 && Math.abs(cz) <= 1;
+      terrain.castShadow = false;
       const group = new THREE.Group();
-      group.position.set(cx * CHUNK_SIZE, -0.18, cz * CHUNK_SIZE);
+      group.position.set(cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE);
       group.add(terrain);
       scene.add(group);
 
@@ -1867,6 +1865,7 @@ export function InfiniteWorld({
         const slope = slopeAt(x, z);
         const datum = {
           biome: climateBiome,
+          id: `${key}:climate:${slot}`,
           rotation: hash01(rootSeed, key, 'climate-r', slot) * Math.PI * 2,
           scale: 0.72 + hash01(rootSeed, key, 'climate-s', slot) * 1.8,
           x,
@@ -1891,13 +1890,11 @@ export function InfiniteWorld({
           puddles.push(datum);
       }
       const record: ChunkRecord = {
-        createdAt: performance.now(),
         cx,
         cz,
         flowers,
         group,
         key,
-        material,
         puddles,
         rocks,
         snowPatches,
@@ -1908,37 +1905,62 @@ export function InfiniteWorld({
     }
 
     function rebuildEcology() {
-      activeTrees = [];
-      activeFlowers = [];
-      activeRocks = [];
-      activeSnowPatches = [];
-      activePuddles = [];
+      const nextTrees: EcoDatum[] = [];
+      const nextFlowers: EcoDatum[] = [];
+      const nextRocks: EcoDatum[] = [];
+      const nextSnowPatches: ClimateDatum[] = [];
+      const nextPuddles: ClimateDatum[] = [];
       for (const chunk of chunks.values()) {
-        activeTrees.push(...chunk.trees);
-        activeFlowers.push(...chunk.flowers);
-        activeRocks.push(...chunk.rocks);
-        activeSnowPatches.push(...chunk.snowPatches);
-        activePuddles.push(...chunk.puddles);
+        nextTrees.push(...chunk.trees);
+        nextFlowers.push(...chunk.flowers);
+        nextRocks.push(...chunk.rocks);
+        nextSnowPatches.push(...chunk.snowPatches);
+        nextPuddles.push(...chunk.puddles);
       }
       const deterministicOrder = (
-        first: { x: number; z: number },
-        second: { x: number; z: number },
+        first: { id: string; x: number; z: number },
+        second: { id: string; x: number; z: number },
       ) =>
         hash01(rootSeed, 'inventory', first.x, first.z) -
         hash01(rootSeed, 'inventory', second.x, second.z);
-      activeTrees.sort(deterministicOrder);
-      activeFlowers.sort(deterministicOrder);
-      activeRocks.sort(deterministicOrder);
-      activeSnowPatches.sort(deterministicOrder);
-      activePuddles.sort(deterministicOrder);
-      activeTrees = activeTrees.slice(0, mobile ? 1650 : MAX_TREES);
-      activeFlowers = activeFlowers.slice(0, mobile ? 3400 : MAX_FLOWERS);
-      activeRocks = activeRocks.slice(0, mobile ? 1250 : MAX_ROCKS);
-      activeSnowPatches = activeSnowPatches.slice(
-        0,
-        mobile ? 460 : MAX_SNOW_PATCHES,
+      const preserveAndFill = <T extends { id: string; x: number; z: number }>(
+        current: T[],
+        candidates: T[],
+        limit: number,
+      ) => {
+        const candidateIds = new Set(candidates.map(({ id }) => id));
+        const kept = current.filter(({ id }) => candidateIds.has(id));
+        const keptIds = new Set(kept.map(({ id }) => id));
+        const additions = candidates
+          .filter(({ id }) => !keptIds.has(id))
+          .sort(deterministicOrder);
+        return [...kept, ...additions].slice(0, limit);
+      };
+      activeTrees = preserveAndFill(
+        activeTrees,
+        nextTrees,
+        mobile ? 620 : MAX_TREES,
       );
-      activePuddles = activePuddles.slice(0, mobile ? 260 : MAX_PUDDLES);
+      activeFlowers = preserveAndFill(
+        activeFlowers,
+        nextFlowers,
+        mobile ? 1100 : MAX_FLOWERS,
+      );
+      activeRocks = preserveAndFill(
+        activeRocks,
+        nextRocks,
+        mobile ? 380 : MAX_ROCKS,
+      );
+      activeSnowPatches = preserveAndFill(
+        activeSnowPatches,
+        nextSnowPatches,
+        mobile ? 120 : MAX_SNOW_PATCHES,
+      );
+      activePuddles = preserveAndFill(
+        activePuddles,
+        nextPuddles,
+        mobile ? 64 : MAX_PUDDLES,
+      );
       trunkMesh.count = activeTrees.length;
       crownLowerMesh.count = activeTrees.length;
       crownUpperMesh.count = activeTrees.length;
@@ -2002,6 +2024,11 @@ export function InfiniteWorld({
       ecologyDirty = false;
     }
 
+    const globalBuildGroup = new THREE.Group();
+    const biomeBuildGroups = Object.fromEntries(
+      BIOME_ATLAS.map(({ id }) => [id, new THREE.Group()]),
+    ) as Record<BiomeId, THREE.Group>;
+    scene.add(globalBuildGroup, ...Object.values(biomeBuildGroups));
     const buildPieces: BuildPiece[] = [];
     const clickables: THREE.Object3D[] = [];
     const colliders: BoxCollider[] = [];
@@ -2028,7 +2055,7 @@ export function InfiniteWorld({
       focus?: THREE.Vector3,
       biome: BiomeId | null = null,
     ) {
-      scene.add(object);
+      (biome ? biomeBuildGroups[biome] : globalBuildGroup).add(object);
       const baseScale = object.scale.clone();
       const basePosition = object.position.clone();
       const replay = replayProgressRef.current;
@@ -4153,7 +4180,7 @@ export function InfiniteWorld({
       const centerZ = district.z - 14;
       const width = 5.25;
       const depth = 4.55;
-      const highDetail = !mobile || biome === config.biome;
+      const highDetail = biome === config.biome;
       const sampledGround = [
         [0, 0],
         [-width / 2, -depth / 2],
@@ -5612,7 +5639,7 @@ export function InfiniteWorld({
       roughness: 1,
     });
     const clouds = new THREE.Group();
-    for (let index = 0; index < (mobile ? 16 : 24); index += 1) {
+    for (let index = 0; index < (mobile ? 6 : 10); index += 1) {
       const puff = mesh(
         new THREE.DodecahedronGeometry(
           3.2 + hash01(rootSeed, 'cloud-size', index) * 5.2,
@@ -5632,7 +5659,7 @@ export function InfiniteWorld({
     scene.add(clouds);
 
     const starPositions: number[] = [];
-    const starCount = mobile ? 240 : 460;
+    const starCount = mobile ? 100 : 180;
     for (let index = 0; index < starCount; index += 1) {
       const angle = hash01(rootSeed, 'star-angle', index) * Math.PI * 2;
       const radius = 170 + hash01(rootSeed, 'star-radius', index) * 290;
@@ -5687,15 +5714,15 @@ export function InfiniteWorld({
       const count =
         config.weather === 'rain'
           ? mobile
-            ? 420
-            : 1000
+            ? 160
+            : 420
           : config.weather === 'snow'
             ? mobile
-              ? 260
-              : 620
+              ? 100
+              : 220
             : mobile
-              ? 90
-              : 180;
+              ? 35
+              : 70;
       const positions: number[] = [];
       for (let index = 0; index < count; index += 1) {
         positions.push(
@@ -5960,6 +5987,8 @@ export function InfiniteWorld({
       scene.add(root);
       return {
         biome: resident.biome,
+        centerX: center.x,
+        centerZ: center.z,
         id: resident.id,
         label,
         phase: hash01(rootSeed, 'resident-phase', index) * route.length,
@@ -6863,6 +6892,20 @@ export function InfiniteWorld({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
+    const onCaptureWorld = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          receivePhoto?: (blob: Blob | null) => void;
+        }>
+      ).detail;
+      if (typeof detail?.receivePhoto !== 'function') return;
+      renderer.render(scene, camera);
+      renderer.domElement.toBlob(detail.receivePhoto, 'image/png');
+    };
+    renderer.domElement.addEventListener(
+      'moss-minutes:capture-world',
+      onCaptureWorld,
+    );
     document.addEventListener('mousemove', onLockedMouseMove);
     document.addEventListener('pointerlockchange', onPointerLockChange);
     document.addEventListener('pointerlockerror', onPointerLockError);
@@ -6927,7 +6970,8 @@ export function InfiniteWorld({
     let lastLocationCallbackAt = 0;
     let previousViewMode = viewModeRef.current;
     let elapsed = 0;
-    let lastFrameAt = performance.now();
+    const targetFrameDuration = 1000 / (mobile ? 24 : 30);
+    let lastFrameAt = performance.now() - targetFrameDuration;
     let frame = 0;
     const terrainWeatherTint = new THREE.Color('#ffffff');
     const terrainWetTint = new THREE.Color('#91aaa2');
@@ -6960,14 +7004,52 @@ export function InfiniteWorld({
       };
     }
 
+    const normalDetailRadiusSquared = (mobile ? 72 : 100) ** 2;
+    const photoDetailRadiusSquared = (mobile ? 90 : 135) ** 2;
+    const normalCameraDetailRadiusSquared = (mobile ? 105 : 150) ** 2;
+    const photoCameraDetailRadiusSquared = (mobile ? 135 : 215) ** 2;
+    function updateBiomeDetailVisibility() {
+      const photoActive = photoModeRef.current;
+      const radiusSquared = photoActive
+        ? photoDetailRadiusSquared
+        : normalDetailRadiusSquared;
+      const cameraRadiusSquared = photoActive
+        ? photoCameraDetailRadiusSquared
+        : normalCameraDetailRadiusSquared;
+      for (const { id } of BIOME_ATLAS) {
+        const center = districtWorldPosition(id);
+        const dx = pip.root.position.x - center.x;
+        const dz = pip.root.position.z - center.z;
+        const cameraDx = camera.position.x - center.x;
+        const cameraDz = camera.position.z - center.z;
+        const group = biomeBuildGroups[id];
+        const nextVisible =
+          dx * dx + dz * dz <= radiusSquared ||
+          cameraDx * cameraDx + cameraDz * cameraDz <= cameraRadiusSquared;
+        if (!group.visible && nextVisible) buildPieceTransitionFrames = 0;
+        group.visible = nextVisible;
+      }
+    }
+    updateBiomeDetailVisibility();
+
     function updateResidents() {
       let nearestResidentId: string | null = null;
       let nearestResidentDistance = 6.5;
       for (const resident of npcRigs) {
         const unlocked =
           townStagesRef.current[resident.biome] >= resident.unlockStage;
-        resident.root.visible = unlocked;
-        if (!unlocked) {
+        const districtDx = pip.root.position.x - resident.centerX;
+        const districtDz = pip.root.position.z - resident.centerZ;
+        const cameraDx = camera.position.x - resident.centerX;
+        const cameraDz = camera.position.z - resident.centerZ;
+        const districtNearby =
+          districtDx * districtDx + districtDz * districtDz <
+            (mobile ? 58 : 78) ** 2 ||
+          cameraDx * cameraDx + cameraDz * cameraDz <
+            (photoModeRef.current ? (mobile ? 115 : 180) : mobile ? 78 : 110) **
+              2;
+        resident.root.visible = unlocked && districtNearby;
+        if (!resident.root.visible) {
           showLabel(resident.label, false);
           continue;
         }
@@ -7009,6 +7091,21 @@ export function InfiniteWorld({
 
     function updateWildlife() {
       for (const animal of wildlifeRigs) {
+        const districtDx = pip.root.position.x - animal.centerX;
+        const districtDz = pip.root.position.z - animal.centerZ;
+        const cameraDx = camera.position.x - animal.centerX;
+        const cameraDz = camera.position.z - animal.centerZ;
+        const districtNearby =
+          districtDx * districtDx + districtDz * districtDz <
+            (mobile ? 62 : 84) ** 2 ||
+          cameraDx * cameraDx + cameraDz * cameraDz <
+            (photoModeRef.current ? (mobile ? 115 : 180) : mobile ? 82 : 115) **
+              2;
+        animal.root.visible = districtNearby;
+        if (!districtNearby) {
+          showLabel(animal.label, false);
+          continue;
+        }
         if (!reduceMotion) {
           const angle = elapsed * animal.speed + animal.phase;
           const previousX = animal.root.position.x;
@@ -7375,7 +7472,11 @@ export function InfiniteWorld({
         object.instanceMatrix.needsUpdate = true;
     }
 
+    let cachedBuildTargetSignature = '';
+    let cachedBuildTarget: THREE.Vector3 | null = null;
     function nextBuildTarget(buildProgress: number) {
+      const signature = `${config.biome}:${Math.round(buildProgress * 1000)}`;
+      if (signature === cachedBuildTargetSignature) return cachedBuildTarget;
       let target: THREE.Vector3 | null = null;
       let best = Number.POSITIVE_INFINITY;
       for (const piece of buildPieces) {
@@ -7403,7 +7504,9 @@ export function InfiniteWorld({
           target = new THREE.Vector3(datum.x, datum.y, datum.z);
         }
       }
-      return target;
+      cachedBuildTargetSignature = signature;
+      cachedBuildTarget = target;
+      return cachedBuildTarget;
     }
 
     function resize() {
@@ -7420,8 +7523,10 @@ export function InfiniteWorld({
 
     function animate() {
       const now = performance.now();
-      const delta = Math.min(0.05, Math.max(0.001, (now - lastFrameAt) / 1000));
-      lastFrameAt = now;
+      const frameElapsed = now - lastFrameAt;
+      if (frameElapsed < targetFrameDuration) return;
+      const delta = Math.min(0.05, Math.max(0.001, frameElapsed / 1000));
+      lastFrameAt = now - (frameElapsed % targetFrameDuration);
       elapsed += delta;
       if (dayCycleAutoRef.current && !reduceMotion)
         solarPhase = (solarPhase + delta / DAY_CYCLE_SECONDS) % 1;
@@ -7469,6 +7574,18 @@ export function InfiniteWorld({
           daylight,
         );
       for (const interiorLight of districtInteriorLights) {
+        const lightDx = pip.root.position.x - interiorLight.light.position.x;
+        const lightDz = pip.root.position.z - interiorLight.light.position.z;
+        const cameraLightDx =
+          camera.position.x - interiorLight.light.position.x;
+        const cameraLightDz =
+          camera.position.z - interiorLight.light.position.z;
+        const lightNearby =
+          lightDx * lightDx + lightDz * lightDz < 42 ** 2 ||
+          cameraLightDx * cameraLightDx + cameraLightDz * cameraLightDz <
+            (photoModeRef.current ? 90 : 58) ** 2;
+        interiorLight.light.visible = lightNearby;
+        if (!lightNearby) continue;
         const reveal = smoothstep(
           interiorLight.revealAt,
           interiorLight.revealAt + 0.025,
@@ -7490,37 +7607,22 @@ export function InfiniteWorld({
         const next = chunkQueue.shift();
         if (next && !chunks.has(chunkKey(...next))) makeChunk(...next);
       }
-      if (ecologyDirty && (frame % 8 === 0 || chunkQueue.length === 0)) {
+      if (ecologyDirty && chunkQueue.length === 0) {
         rebuildEcology();
+        cachedBuildTargetSignature = '';
         instanceTransitionFrames = 0;
       }
-      for (const chunk of chunks.values()) {
-        const age = Math.min(
-          1,
-          (now - chunk.createdAt) / (reduceMotion ? 1 : 520),
+      if (
+        terrainMaterial.userData.weatherSignature !== terrainMaterialSignature
+      ) {
+        terrainMaterial.userData.weatherSignature = terrainMaterialSignature;
+        terrainMaterial.color.copy(terrainWeatherTint);
+        terrainMaterial.roughness = THREE.MathUtils.lerp(
+          0.97,
+          0.63,
+          rememberedWeather.rain * 0.65,
         );
-        if (age < 1) {
-          const fade = smoothstep(0, 1, age);
-          chunk.material.opacity = fade;
-          chunk.group.position.y = -0.18 * (1 - fade);
-        } else if (chunk.material.transparent) {
-          chunk.material.opacity = 1;
-          chunk.material.transparent = false;
-          chunk.material.needsUpdate = true;
-          chunk.group.position.y = 0;
-        }
-        if (
-          chunk.material.userData.weatherSignature !== terrainMaterialSignature
-        ) {
-          chunk.material.userData.weatherSignature = terrainMaterialSignature;
-          chunk.material.color.copy(terrainWeatherTint);
-          chunk.material.roughness = THREE.MathUtils.lerp(
-            0.97,
-            0.63,
-            rememberedWeather.rain * 0.65,
-          );
-          chunk.material.metalness = rememberedWeather.rain * 0.055;
-        }
+        terrainMaterial.metalness = rememberedWeather.rain * 0.055;
       }
       if (frame % 30 === 0) syncDecorations();
 
@@ -7533,10 +7635,11 @@ export function InfiniteWorld({
         buildPieceTransitionFrames = 0;
       }
       if (
-        buildPieceTransitionFrames < (reduceMotion ? 1 : 90) ||
+        buildPieceTransitionFrames < (reduceMotion ? 1 : 18) ||
         frame % 180 === 0
       ) {
         buildPieces.forEach((piece) => {
+          if (piece.biome && !biomeBuildGroups[piece.biome].visible) return;
           const pieceBuildProgress = piece.biome
             ? progressForBiome(piece.biome)
             : globalBuildProgress;
@@ -7567,7 +7670,7 @@ export function InfiniteWorld({
         instanceTransitionFrames = 0;
       }
       if (
-        instanceTransitionFrames < (reduceMotion ? 1 : 90) ||
+        instanceTransitionFrames < (reduceMotion ? 1 : 14) ||
         frame % 120 === 0
       ) {
         updateInstances(delta);
@@ -7733,6 +7836,7 @@ export function InfiniteWorld({
         delta,
       );
       const transitMoving = updateTransit(now);
+      updateBiomeDetailVisibility();
       const speed = transitMoving ? 4.8 : Math.hypot(velocity.x, velocity.z);
       if (!transitMoving && speed > 0.05) {
         const targetYaw = Math.atan2(velocity.x, velocity.z);
@@ -7948,16 +8052,11 @@ export function InfiniteWorld({
             (label.biome === config.biome && distanceSquared < 28 ** 2));
         showLabel(label.element, shouldShow);
       }
-      if (now - lastLocationCallbackAt >= 200) {
+      if (now - lastLocationCallbackAt >= 1_000) {
         lastLocationCallbackAt = now;
         onPlayerLocationChangeRef.current?.(playerLocationSnapshot());
       }
       if (controls.enabled) controls.update();
-      if (
-        frame % (mobile ? 12 : 4) === 0 ||
-        buildPieceTransitionFrames < (reduceMotion ? 1 : 90)
-      )
-        renderer.shadowMap.needsUpdate = true;
       renderer.render(scene, camera);
       if (!mobile) labelRenderer.render(scene, camera);
       if (frame % 45 === 0) {
@@ -7996,6 +8095,10 @@ export function InfiniteWorld({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener(
+        'moss-minutes:capture-world',
+        onCaptureWorld,
+      );
       if (document.pointerLockElement === renderer.domElement)
         document.exitPointerLock();
       document.removeEventListener('mousemove', onLockedMouseMove);

@@ -1082,8 +1082,7 @@ function sessionDateLabel(value: string) {
   }).format(date);
 }
 
-function buildYearDays() {
-  const today = new Date();
+function buildYearDays(today = new Date()) {
   today.setHours(12, 0, 0, 0);
   const first = new Date(today);
   first.setDate(first.getDate() - 364);
@@ -1175,6 +1174,8 @@ export default function FocusApp({
   > | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [atlasOpen, setAtlasOpen] = useState(false);
+  const [compactAtlasOpen, setCompactAtlasOpen] = useState(false);
+  const [currentDayKey, setCurrentDayKey] = useState(() => localDateKey());
   const [worldLabOpen, setWorldLabOpen] = useState(false);
   const [worldSystemsOpen, setWorldSystemsOpen] = useState(false);
   const [livingTownOpen, setLivingTownOpen] = useState(false);
@@ -1290,7 +1291,10 @@ export default function FocusApp({
       ),
     [progressDashboard],
   );
-  const yearDays = useMemo(() => buildYearDays(), []);
+  const yearDays = useMemo(
+    () => buildYearDays(new Date(`${currentDayKey}T12:00:00`)),
+    [currentDayKey],
+  );
   const earnedAchievements = useMemo(
     () =>
       progressDashboard
@@ -1322,6 +1326,36 @@ export default function FocusApp({
       null,
     [nearbyResidentId],
   );
+
+  useEffect(() => {
+    let midnightTimer = 0;
+    const refreshDay = () => {
+      const nextDayKey = localDateKey();
+      setCurrentDayKey((current) =>
+        current === nextDayKey ? current : nextDayKey,
+      );
+    };
+    const scheduleMidnightRefresh = () => {
+      const nextMidnight = new Date();
+      nextMidnight.setHours(24, 0, 1, 0);
+      midnightTimer = window.setTimeout(
+        () => {
+          refreshDay();
+          scheduleMidnightRefresh();
+        },
+        Math.max(1_000, nextMidnight.getTime() - Date.now()),
+      );
+    };
+    const refreshWhenVisible = () => {
+      if (!document.hidden) refreshDay();
+    };
+    scheduleMidnightRefresh();
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearTimeout(midnightTimer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, []);
 
   useEffect(() => {
     const toggleAtlas = (event: KeyboardEvent) => {
@@ -1543,11 +1577,11 @@ export default function FocusApp({
   useEffect(() => {
     if (!replayPlaying) return;
     const timer = window.setInterval(() => {
-      const next = Math.min(1, (replayProgressRef.current ?? 0) + 0.0065);
+      const next = Math.min(1, (replayProgressRef.current ?? 0) + 0.02);
       replayProgressRef.current = next;
       setReplayProgress(next);
       if (next >= 1) setReplayPlaying(false);
-    }, 80);
+    }, 250);
     return () => window.clearInterval(timer);
   }, [replayPlaying]);
 
@@ -1729,26 +1763,29 @@ export default function FocusApp({
     }
   };
 
+  const completeTimer = useCallback(() => {
+    setRemaining(0);
+    setRunning(false);
+    setCompleted(true);
+    setCompletionDismissed(false);
+    if (!completionSavedRef.current) {
+      completionSavedRef.current = true;
+      void saveCompletedSession();
+      if (soundOn) playChime(true);
+    }
+  }, [saveCompletedSession, soundOn]);
+
   useEffect(() => {
     if (!running) return;
     const tick = () => {
       const next = Math.max(0, (endAtRef.current - Date.now()) / 1000);
       setRemaining(next);
-      if (next <= 0) {
-        setRunning(false);
-        setCompleted(true);
-        setCompletionDismissed(false);
-        if (!completionSavedRef.current) {
-          completionSavedRef.current = true;
-          void saveCompletedSession();
-        }
-        if (soundOn) playChime(true);
-      }
+      if (next <= 0) completeTimer();
     };
     tick();
-    const timer = window.setInterval(tick, 200);
+    const timer = window.setInterval(tick, 1_000);
     return () => window.clearInterval(timer);
-  }, [running, soundOn, duration, tourMode, initialUser, saveCompletedSession]);
+  }, [completeTimer, running]);
 
   useEffect(() => {
     if (!secretToast) return;
@@ -1791,7 +1828,12 @@ export default function FocusApp({
   };
 
   const pause = () => {
-    setRemaining(Math.max(0, (endAtRef.current - Date.now()) / 1000));
+    const next = Math.max(0, (endAtRef.current - Date.now()) / 1000);
+    if (next <= 0) {
+      completeTimer();
+      return;
+    }
+    setRemaining(next);
     setRunning(false);
   };
 
@@ -2197,7 +2239,7 @@ export default function FocusApp({
       );
       return;
     }
-    canvas.toBlob((blob) => {
+    const receivePhoto = (blob: Blob | null) => {
       if (!blob) {
         setWorldSystemToast(
           'The snapshot could not be developed. Try once more after moving the camera.',
@@ -2213,7 +2255,12 @@ export default function FocusApp({
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
       setWorldSystemToast('Photo saved as a full-resolution PNG.');
-    }, 'image/png');
+    };
+    canvas.dispatchEvent(
+      new CustomEvent('moss-minutes:capture-world', {
+        detail: { receivePhoto },
+      }),
+    );
   };
 
   const pipLine = completed
@@ -2263,21 +2310,25 @@ export default function FocusApp({
       ) as Record<BiomeId, number>,
     [biomeRecords, worldBuildProgress, worldConfig.biome],
   );
-  const todayMinutes = activityMap.get(localDateKey())?.minutes ?? 0;
+  const todayMinutes = activityMap.get(currentDayKey)?.minutes ?? 0;
   const weekMinutes = Array.from({ length: 7 }, (_, index) => {
     const date = new Date();
     date.setDate(date.getDate() - index);
     return activityMap.get(localDateKey(date))?.minutes ?? 0;
   }).reduce((total, minutes) => total + minutes, 0);
-  const yearTotals = yearDays.reduce(
-    (total, cell) => {
-      const activity = cell ? activityMap.get(cell.key) : undefined;
-      return {
-        minutes: total.minutes + (activity?.minutes ?? 0),
-        sessions: total.sessions + (activity?.sessions ?? 0),
-      };
-    },
-    { minutes: 0, sessions: 0 },
+  const yearTotals = useMemo(
+    () =>
+      yearDays.reduce(
+        (total, cell) => {
+          const activity = cell ? activityMap.get(cell.key) : undefined;
+          return {
+            minutes: total.minutes + (activity?.minutes ?? 0),
+            sessions: total.sessions + (activity?.sessions ?? 0),
+          };
+        },
+        { minutes: 0, sessions: 0 },
+      ),
+    [activityMap, yearDays],
   );
 
   return (
@@ -2907,7 +2958,7 @@ export default function FocusApp({
 
         <div
           ref={sceneRef}
-          className="scene-shell order-1 relative min-h-[68dvh] overflow-hidden rounded-[30px] border border-[#78988c] bg-[#bfd9d2] shadow-[0_24px_70px_rgba(45,55,36,0.16)] lg:order-2 lg:min-h-[calc(100dvh-96px)]"
+          className="scene-shell relative order-1 h-[clamp(520px,68dvh,760px)] self-start overflow-hidden rounded-[30px] border border-[#78988c] bg-[#bfd9d2] shadow-[0_24px_70px_rgba(45,55,36,0.16)] lg:sticky lg:top-[84px] lg:order-2 lg:h-[calc(100dvh-104px)] lg:max-h-[960px]"
         >
           <Suspense
             fallback={
@@ -2950,7 +3001,7 @@ export default function FocusApp({
 
           {!photoMode && (
             <div className="absolute inset-x-3 top-3 z-30 flex items-start justify-between gap-2 sm:inset-x-5 sm:top-5">
-              <div className="flex min-w-0 max-w-[calc(100%_-_7rem)] flex-1 items-center gap-2.5 rounded-2xl border border-white/40 bg-[#f6f2e6]/88 px-3 py-2.5 shadow-md backdrop-blur-md sm:max-w-[min(52%,430px)] sm:gap-3 sm:px-4">
+              <div className="flex min-w-0 max-w-[calc(100%_-_7rem)] flex-1 items-center gap-2.5 rounded-2xl border border-white/40 bg-[#f6f2e6]/97 px-3 py-2.5 shadow-md sm:max-w-[min(52%,430px)] sm:gap-3 sm:px-4">
                 <span
                   className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#efd079] text-base shadow-sm"
                   aria-hidden="true"
@@ -2985,7 +3036,7 @@ export default function FocusApp({
               <div
                 role="toolbar"
                 aria-label="World view controls"
-                className="flex shrink-0 items-center gap-1 rounded-2xl border border-white/35 bg-[#f6f2e6]/78 p-1 shadow-md backdrop-blur-md"
+                className="flex shrink-0 items-center gap-1 rounded-2xl border border-white/35 bg-[#f6f2e6]/95 p-1 shadow-md"
               >
                 <button
                   type="button"
@@ -3068,7 +3119,20 @@ export default function FocusApp({
                 </button>
                 <button
                   type="button"
-                  onClick={() => sceneRef.current?.requestFullscreen()}
+                  onClick={() => {
+                    const scene = sceneRef.current;
+                    if (!scene?.requestFullscreen) {
+                      setWorldSystemToast(
+                        'Full-screen view is unavailable in this browser.',
+                      );
+                      return;
+                    }
+                    void scene.requestFullscreen().catch(() => {
+                      setWorldSystemToast(
+                        'The browser blocked full-screen view. You can keep exploring in this window.',
+                      );
+                    });
+                  }}
                   className="grid size-11 place-items-center rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white"
                   aria-label="Enter full-screen world view"
                   title="Enter Full-Screen World View"
@@ -3081,16 +3145,36 @@ export default function FocusApp({
 
           {!photoMode && (
             <div className="absolute left-3 top-[76px] z-20 w-[min(58vw,246px)] sm:left-5 sm:top-[88px] sm:w-[260px] lg:w-[280px]">
-              <AtlasMap
-                compact
-                disabled={sessionLocked}
-                onSelect={selectBiome}
-                playerLocation={playerLocation}
-                progress={biomeRecords}
-                selected={worldConfig.biome}
-              />
+              <button
+                type="button"
+                onClick={() => setCompactAtlasOpen((open) => !open)}
+                aria-expanded={compactAtlasOpen}
+                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-white/25 bg-[#183c4b]/95 px-3 py-2 text-left text-white shadow-md transition-colors hover:bg-[#214b59] focus-visible:outline-white"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <MapIcon className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate text-[11px] font-bold">
+                    {compactAtlasOpen ? 'Hide mini map' : 'Show mini map'}
+                  </span>
+                </span>
+                <span className="shrink-0 text-sm" aria-hidden="true">
+                  {activeBiome.icon}
+                </span>
+              </button>
+              {compactAtlasOpen && (
+                <div className="mt-2">
+                  <AtlasMap
+                    compact
+                    disabled={sessionLocked}
+                    onSelect={selectBiome}
+                    playerLocation={playerLocation}
+                    progress={biomeRecords}
+                    selected={worldConfig.biome}
+                  />
+                </div>
+              )}
               <div
-                className="pointer-events-none mt-2 rounded-2xl border border-white/25 bg-[#183c4b]/88 p-2.5 text-white shadow-md backdrop-blur-md"
+                className="pointer-events-none mt-2 rounded-2xl border border-white/25 bg-[#183c4b]/95 p-2.5 text-white shadow-md"
                 role="note"
                 aria-label={`${activeBiome.name}. Its accent color marks the district border. The day and night cycle is automatic. Controls: WASD to walk, Shift to run, F to change view, and M to open the atlas.`}
               >
@@ -3160,7 +3244,7 @@ export default function FocusApp({
               <button
                 type="button"
                 onClick={() => setPhotoMode(false)}
-                className="min-h-11 rounded-full border border-white/40 bg-[#263426]/82 px-4 text-[10px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#315149] focus-visible:outline-[#f5d370]"
+                className="min-h-11 rounded-full border border-white/40 bg-[#263426]/96 px-4 text-[10px] font-bold uppercase tracking-[0.12em] text-white shadow-lg transition-colors hover:bg-[#315149] focus-visible:outline-[#f5d370]"
                 title="Exit Photo Mode (Escape)"
               >
                 Exit · Esc
@@ -3174,7 +3258,7 @@ export default function FocusApp({
               <button
                 type="button"
                 onClick={() => converseWithResident(nearbyResident.id)}
-                className="absolute bottom-[88px] right-3 z-30 flex min-h-11 max-w-[min(72vw,320px)] items-center gap-3 rounded-2xl border border-white/35 bg-[#263f39]/94 px-3 py-2.5 text-left text-white shadow-lg backdrop-blur-md transition-[background-color,transform] hover:-translate-y-0.5 hover:bg-[#315149] focus-visible:outline-[#f5d370] motion-reduce:transform-none motion-reduce:transition-none sm:bottom-24 sm:right-5"
+                className="absolute bottom-[88px] right-3 z-30 flex min-h-11 max-w-[min(72vw,320px)] items-center gap-3 rounded-2xl border border-white/35 bg-[#263f39]/98 px-3 py-2.5 text-left text-white shadow-lg transition-[background-color,transform] hover:-translate-y-0.5 hover:bg-[#315149] focus-visible:outline-[#f5d370] motion-reduce:transform-none motion-reduce:transition-none sm:bottom-24 sm:right-5"
                 aria-label={`Talk to ${nearbyResident.name}`}
                 title={`Talk to ${nearbyResident.name} (E)`}
               >
@@ -3341,7 +3425,7 @@ export default function FocusApp({
 
           {!photoMode && (
             <div
-              className={`absolute bottom-3 left-1/2 z-20 w-[calc(100%_-_1.5rem)] max-w-[760px] -translate-x-1/2 rounded-2xl border border-white/25 bg-[#263426]/76 px-3 py-3 text-white shadow-lg backdrop-blur-md transition-opacity duration-200 motion-reduce:transition-none sm:bottom-5 sm:w-[calc(100%_-_2.5rem)] sm:px-4 ${completed && !completionDismissed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
+              className={`absolute bottom-3 left-1/2 z-20 w-[calc(100%_-_1.5rem)] max-w-[760px] -translate-x-1/2 rounded-2xl border border-white/25 bg-[#263426]/94 px-3 py-3 text-white shadow-lg transition-opacity duration-200 motion-reduce:transition-none sm:bottom-5 sm:w-[calc(100%_-_2.5rem)] sm:px-4 ${completed && !completionDismissed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
             >
               <div className="flex items-center gap-1" aria-hidden="true">
                 {jobs.map((job, index) => (
@@ -3365,7 +3449,7 @@ export default function FocusApp({
 
       <section
         id="journey"
-        className="mx-auto w-full max-w-[1600px] scroll-mt-4 px-3 pb-10 pt-12 sm:px-5 sm:pt-16"
+        className="journey-dashboard mx-auto w-full max-w-[1600px] scroll-mt-4 px-3 pb-10 pt-12 sm:px-5 sm:pt-16"
       >
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>

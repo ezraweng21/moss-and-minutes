@@ -1,6 +1,6 @@
 'use client';
 
-import { useId } from 'react';
+import { useId, useMemo } from 'react';
 
 import {
   BIOME_ATLAS,
@@ -164,6 +164,28 @@ function minimumSpanningEdges(points: AtlasPoint[]) {
   }
   return edges;
 }
+
+const ATLAS_BIOMES = BIOME_ATLAS as readonly AtlasBiome[];
+const ATLAS_POINTS: AtlasPoint[] = ATLAS_BIOMES.map((biome, index) => {
+  const hasMapZ = typeof biome.mapZ === 'number' && Number.isFinite(biome.mapZ);
+  const hasMapY = typeof biome.mapY === 'number' && Number.isFinite(biome.mapY);
+  const percentageCoordinates = !hasMapZ && hasMapY;
+  const mapX = Number.isFinite(biome.mapX)
+    ? biome.mapX
+    : fallbackCoordinate(index, 'x');
+  const mapZ = hasMapZ
+    ? (biome.mapZ as number)
+    : hasMapY
+      ? (biome.mapY as number)
+      : fallbackCoordinate(index, 'z');
+  return {
+    biome,
+    index,
+    x: mapCoordinate(mapX, MAP_LEFT, MAP_RIGHT, percentageCoordinates),
+    y: mapCoordinate(mapZ, MAP_TOP, MAP_BOTTOM, percentageCoordinates),
+  };
+});
+const ATLAS_ROUTES = minimumSpanningEdges(ATLAS_POINTS);
 
 function routePath(from: AtlasPoint, to: AtlasPoint) {
   const midpointX = (from.x + to.x) / 2 + (from.y - to.y) * 0.055;
@@ -408,29 +430,9 @@ export function AtlasMap({
   const shadowId = `atlas-shadow-${instanceId}`;
   const glowId = `atlas-glow-${instanceId}`;
   const legendId = `atlas-legend-${instanceId}`;
-  const atlasBiomes = BIOME_ATLAS as readonly AtlasBiome[];
-  const points: AtlasPoint[] = atlasBiomes.map((biome, index) => {
-    const hasMapZ =
-      typeof biome.mapZ === 'number' && Number.isFinite(biome.mapZ);
-    const hasMapY =
-      typeof biome.mapY === 'number' && Number.isFinite(biome.mapY);
-    const percentageCoordinates = !hasMapZ && hasMapY;
-    const mapX = Number.isFinite(biome.mapX)
-      ? biome.mapX
-      : fallbackCoordinate(index, 'x');
-    const mapZ = hasMapZ
-      ? (biome.mapZ as number)
-      : hasMapY
-        ? (biome.mapY as number)
-        : fallbackCoordinate(index, 'z');
-    return {
-      biome,
-      index,
-      x: mapCoordinate(mapX, MAP_LEFT, MAP_RIGHT, percentageCoordinates),
-      y: mapCoordinate(mapZ, MAP_TOP, MAP_BOTTOM, percentageCoordinates),
-    };
-  });
-  const routes = minimumSpanningEdges(points);
+  const atlasBiomes = ATLAS_BIOMES;
+  const points = ATLAS_POINTS;
+  const routes = ATLAS_ROUTES;
   const selectedBiome =
     atlasBiomes.find((biome) => biome.id === selected) ?? atlasBiomes[0];
   const selectedProgress = selectedBiome
@@ -452,10 +454,14 @@ export function AtlasMap({
         ),
       }
     : null;
-  const territoryPoints = [...points].sort(
-    (first, second) =>
-      Number(first.biome.id === selected) -
-      Number(second.biome.id === selected),
+  const territoryPoints = useMemo(
+    () =>
+      [...ATLAS_POINTS].sort(
+        (first, second) =>
+          Number(first.biome.id === selected) -
+          Number(second.biome.id === selected),
+      ),
+    [selected],
   );
   const pathFor = (point: AtlasPoint) =>
     TERRITORY_PATHS[point.biome.id] ?? fallbackTerritoryPath(point);
@@ -466,7 +472,7 @@ export function AtlasMap({
     <section
       className={
         compact
-          ? 'relative isolate w-full overflow-hidden rounded-2xl border border-white/25 bg-[#183c4b]/88 shadow-[0_12px_32px_rgba(20,49,55,0.2)] backdrop-blur-md'
+          ? 'relative isolate w-full overflow-hidden rounded-2xl border border-white/25 bg-[#183c4b]'
           : 'relative isolate w-full overflow-hidden rounded-[28px] border border-[#9caf9d] bg-[#d8ece8] shadow-[0_24px_70px_rgba(42,69,62,0.15)]'
       }
       aria-label={
@@ -536,65 +542,81 @@ export function AtlasMap({
           <clipPath id={continentClipId}>
             <path d={CONTINENT_PATH} />
           </clipPath>
-          <pattern
-            id={seaPatternId}
-            width="46"
-            height="26"
-            patternUnits="userSpaceOnUse"
-          >
-            <path
-              d="M-8 16 Q3 8 14 16 T36 16 T58 16"
-              fill="none"
-              stroke="#d9f1ed"
-              strokeWidth="2.4"
-              opacity="0.42"
-            />
-            <path
-              d="M8 25 Q17 19 26 25 T44 25"
-              fill="none"
-              stroke="#79b7b9"
-              strokeWidth="1.2"
-              opacity="0.28"
-            />
-          </pattern>
-          <pattern
-            id={paperPatternId}
-            width="18"
-            height="18"
-            patternUnits="userSpaceOnUse"
-          >
-            <circle cx="3" cy="5" r="0.8" fill="#335747" opacity="0.1" />
-            <circle cx="14" cy="11" r="0.65" fill="#fffde9" opacity="0.34" />
-            <path
-              d="M1 16 L17 2"
-              stroke="#fff"
-              strokeWidth="0.45"
-              opacity="0.11"
-            />
-          </pattern>
-          {atlasBiomes.map((biome) => (
-            <TerrainPattern
-              key={biome.id}
-              biome={biome}
-              id={patternFor(biome)}
-            />
-          ))}
-          <filter id={shadowId} x="-30%" y="-30%" width="160%" height="170%">
-            <feDropShadow
-              dx="0"
-              dy={compact ? 4 : 7}
-              stdDeviation={compact ? 4 : 7}
-              floodColor="#173a36"
-              floodOpacity="0.28"
-            />
-          </filter>
-          <filter id={glowId} x="-70%" y="-70%" width="240%" height="240%">
-            <feGaussianBlur stdDeviation="7" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
+          {!compact && (
+            <>
+              <pattern
+                id={seaPatternId}
+                width="46"
+                height="26"
+                patternUnits="userSpaceOnUse"
+              >
+                <path
+                  d="M-8 16 Q3 8 14 16 T36 16 T58 16"
+                  fill="none"
+                  stroke="#d9f1ed"
+                  strokeWidth="2.4"
+                  opacity="0.42"
+                />
+                <path
+                  d="M8 25 Q17 19 26 25 T44 25"
+                  fill="none"
+                  stroke="#79b7b9"
+                  strokeWidth="1.2"
+                  opacity="0.28"
+                />
+              </pattern>
+              <pattern
+                id={paperPatternId}
+                width="18"
+                height="18"
+                patternUnits="userSpaceOnUse"
+              >
+                <circle cx="3" cy="5" r="0.8" fill="#335747" opacity="0.1" />
+                <circle
+                  cx="14"
+                  cy="11"
+                  r="0.65"
+                  fill="#fffde9"
+                  opacity="0.34"
+                />
+                <path
+                  d="M1 16 L17 2"
+                  stroke="#fff"
+                  strokeWidth="0.45"
+                  opacity="0.11"
+                />
+              </pattern>
+              {atlasBiomes.map((biome) => (
+                <TerrainPattern
+                  key={biome.id}
+                  biome={biome}
+                  id={patternFor(biome)}
+                />
+              ))}
+              <filter
+                id={shadowId}
+                x="-30%"
+                y="-30%"
+                width="160%"
+                height="170%"
+              >
+                <feDropShadow
+                  dx="0"
+                  dy="7"
+                  stdDeviation="7"
+                  floodColor="#173a36"
+                  floodOpacity="0.28"
+                />
+              </filter>
+              <filter id={glowId} x="-70%" y="-70%" width="240%" height="240%">
+                <feGaussianBlur stdDeviation="7" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </>
+          )}
         </defs>
 
         <rect
@@ -602,11 +624,13 @@ export function AtlasMap({
           height={VIEW_HEIGHT}
           fill={compact ? '#173d4b' : '#8ec5c5'}
         />
-        <rect
-          width={VIEW_WIDTH}
-          height={VIEW_HEIGHT}
-          fill={`url(#${seaPatternId})`}
-        />
+        {!compact && (
+          <rect
+            width={VIEW_WIDTH}
+            height={VIEW_HEIGHT}
+            fill={`url(#${seaPatternId})`}
+          />
+        )}
 
         {!compact && (
           <g aria-hidden="true" fill="none" stroke="#e9fbf5" opacity="0.3">
@@ -617,7 +641,10 @@ export function AtlasMap({
           </g>
         )}
 
-        <g filter={`url(#${shadowId})`} aria-hidden="true">
+        <g
+          filter={compact ? undefined : `url(#${shadowId})`}
+          aria-hidden="true"
+        >
           <path
             d={CONTINENT_PATH}
             fill={compact ? '#779471' : '#d8d39d'}
@@ -631,11 +658,13 @@ export function AtlasMap({
             stroke={compact ? '#54735c' : '#9ca86d'}
             strokeWidth="2.5"
           />
-          <path
-            d={INNER_CONTINENT_PATH}
-            fill={`url(#${paperPatternId})`}
-            opacity="0.7"
-          />
+          {!compact && (
+            <path
+              d={INNER_CONTINENT_PATH}
+              fill={`url(#${paperPatternId})`}
+              opacity="0.7"
+            />
+          )}
         </g>
 
         <g clipPath={`url(#${continentClipId})`} aria-hidden="true">
@@ -649,14 +678,15 @@ export function AtlasMap({
               )}
             />
           ))}
-          {territoryPoints.map((point) => (
-            <path
-              key={`motif-${point.biome.id}`}
-              d={pathFor(point)}
-              fill={`url(#${patternFor(point.biome)})`}
-              opacity={point.biome.id === selected ? 1 : compact ? 0.78 : 0.86}
-            />
-          ))}
+          {!compact &&
+            territoryPoints.map((point) => (
+              <path
+                key={`motif-${point.biome.id}`}
+                d={pathFor(point)}
+                fill={`url(#${patternFor(point.biome)})`}
+                opacity={point.biome.id === selected ? 1 : 0.86}
+              />
+            ))}
           {points.map((point) => (
             <path
               key={`border-under-${point.biome.id}`}
@@ -685,7 +715,9 @@ export function AtlasMap({
               }
               strokeLinejoin="round"
               filter={
-                point.biome.id === selected ? `url(#${glowId})` : undefined
+                !compact && point.biome.id === selected
+                  ? `url(#${glowId})`
+                  : undefined
               }
             />
           ))}
@@ -710,23 +742,34 @@ export function AtlasMap({
         />
 
         <g aria-hidden="true" fill="none" strokeLinecap="round">
-          {routes.map(([from, to]) => (
-            <g key={`${from.biome.id}-${to.biome.id}`}>
+          {routes.map(([from, to]) =>
+            compact ? (
               <path
-                d={routePath(from, to)}
-                stroke="#263f36"
-                strokeWidth={compact ? 8 : 10}
-                opacity={compact ? 0.45 : 0.34}
-              />
-              <path
+                key={`${from.biome.id}-${to.biome.id}`}
                 d={routePath(from, to)}
                 stroke="#fff1b6"
-                strokeWidth={compact ? 2.8 : 3.5}
-                strokeDasharray={compact ? '3 9' : '5 10'}
-                opacity="0.96"
+                strokeWidth="3"
+                strokeDasharray="3 9"
+                opacity="0.86"
               />
-            </g>
-          ))}
+            ) : (
+              <g key={`${from.biome.id}-${to.biome.id}`}>
+                <path
+                  d={routePath(from, to)}
+                  stroke="#263f36"
+                  strokeWidth="10"
+                  opacity="0.34"
+                />
+                <path
+                  d={routePath(from, to)}
+                  stroke="#fff1b6"
+                  strokeWidth="3.5"
+                  strokeDasharray="5 10"
+                  opacity="0.96"
+                />
+              </g>
+            ),
+          )}
         </g>
 
         <g aria-hidden="true">
@@ -764,7 +807,7 @@ export function AtlasMap({
                   fill={compact ? '#173d4b' : '#f8f3d9'}
                   stroke="#263f36"
                   strokeWidth={compact ? 5 : 5.5}
-                  filter={`url(#${shadowId})`}
+                  filter={compact ? undefined : `url(#${shadowId})`}
                 />
                 <circle
                   cx={point.x}
@@ -930,7 +973,9 @@ export function AtlasMap({
               r={compact ? 20 : 18}
               fill="#d5523f"
               opacity="0.24"
-              className="animate-pulse motion-reduce:animate-none"
+              className={
+                compact ? undefined : 'animate-pulse motion-reduce:animate-none'
+              }
             />
             <circle
               cx={pipPoint.x}
@@ -939,7 +984,7 @@ export function AtlasMap({
               fill="#d5523f"
               stroke="#fff8dc"
               strokeWidth="4"
-              filter={`url(#${shadowId})`}
+              filter={compact ? undefined : `url(#${shadowId})`}
             />
             <circle
               cx={pipPoint.x}
@@ -1023,7 +1068,7 @@ export function AtlasMap({
       </svg>
 
       {compact && selectedBiome && (
-        <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-between gap-2 rounded-xl border border-white/20 bg-[#122f39]/90 px-3 py-2 text-white shadow-md backdrop-blur-sm">
+        <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-between gap-2 rounded-xl border border-white/20 bg-[#122f39]/96 px-3 py-2 text-white shadow-sm">
           <span className="min-w-0 truncate text-[11px] font-extrabold tracking-[-0.01em]">
             {selectedBiome.icon} {selectedBiome.name}
           </span>

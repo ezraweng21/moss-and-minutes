@@ -207,6 +207,24 @@ a {
   border: 0;
 }
 
+.scene-shell {
+  contain: layout paint size;
+  isolation: isolate;
+}
+
+.scene-shell:fullscreen {
+  width: 100vw;
+  height: 100dvh !important;
+  min-height: 100dvh !important;
+  max-height: none !important;
+  border-radius: 0;
+}
+
+.journey-dashboard {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1600px;
+}
+
 .world-move-button {
   display: grid;
   width: 44px;
