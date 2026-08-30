@@ -15,6 +15,7 @@ import {
   type BiomeId,
   type WorldConfig,
 } from './world-config';
+import { LIVING_TOWNS } from './living-town';
 import {
   TRANSIT_ROUTES,
   WILDLIFE,
@@ -35,6 +36,13 @@ type InfiniteWorldProps = {
   onTransitComplete: () => void;
   onSecret: (secretId: string) => void;
   onWildlifeSighting: (id: string) => void;
+  onNearbyResidentChange?: (residentId: string | null) => void;
+  onPlayerLocationChange?: (payload: {
+    biome: BiomeId;
+    location: string;
+    x: number;
+    z: number;
+  }) => void;
   photoMode: boolean;
   progress: number;
   progressByBiome: Record<BiomeId, number>;
@@ -42,6 +50,7 @@ type InfiniteWorldProps = {
   running: boolean;
   season: SeasonId;
   seed: string;
+  townStages: Record<BiomeId, number>;
   transitNonce: number;
   weatherMemory: WeatherMemory;
 };
@@ -124,6 +133,18 @@ type HouseInterior = {
   width: number;
 };
 
+type DistrictInterior = {
+  baseY: number;
+  biome: BiomeId;
+  centerX: number;
+  centerZ: number;
+  depth: number;
+  name: string;
+  revealAt: number;
+  roofs: THREE.Object3D[];
+  width: number;
+};
+
 type ClimateDatum = {
   biome: BiomeId;
   rotation: number;
@@ -134,11 +155,14 @@ type ClimateDatum = {
 };
 
 type NpcRig = {
+  biome: BiomeId;
+  id: string;
   label: HTMLDivElement;
   phase: number;
   root: THREE.Group;
   route: THREE.Vector3[];
   speed: number;
+  unlockStage: number;
 };
 
 type WildlifeRig = {
@@ -373,6 +397,8 @@ export function InfiniteWorld({
   decorations,
   foundSecrets,
   onSecret,
+  onNearbyResidentChange,
+  onPlayerLocationChange,
   onTransitComplete,
   onWildlifeSighting,
   photoMode,
@@ -382,6 +408,7 @@ export function InfiniteWorld({
   running,
   season,
   seed,
+  townStages,
   transitNonce,
   weatherMemory,
 }: InfiniteWorldProps) {
@@ -393,8 +420,11 @@ export function InfiniteWorld({
   const progressByBiomeRef = useRef(progressByBiome);
   const replayProgressRef = useRef(replayProgress);
   const runningRef = useRef(running);
+  const townStagesRef = useRef(townStages);
   const completedRef = useRef(completed);
   const onSecretRef = useRef(onSecret);
+  const onNearbyResidentChangeRef = useRef(onNearbyResidentChange);
+  const onPlayerLocationChangeRef = useRef(onPlayerLocationChange);
   const onTransitCompleteRef = useRef(onTransitComplete);
   const onWildlifeSightingRef = useRef(onWildlifeSighting);
   const photoModeRef = useRef(photoMode);
@@ -434,6 +464,9 @@ export function InfiniteWorld({
     runningRef.current = running;
   }, [running]);
   useEffect(() => {
+    townStagesRef.current = townStages;
+  }, [townStages]);
+  useEffect(() => {
     completedRef.current = completed;
   }, [completed]);
   useEffect(() => {
@@ -442,6 +475,12 @@ export function InfiniteWorld({
   useEffect(() => {
     onSecretRef.current = onSecret;
   }, [onSecret]);
+  useEffect(() => {
+    onNearbyResidentChangeRef.current = onNearbyResidentChange;
+  }, [onNearbyResidentChange]);
+  useEffect(() => {
+    onPlayerLocationChangeRef.current = onPlayerLocationChange;
+  }, [onPlayerLocationChange]);
   useEffect(() => {
     onTransitCompleteRef.current = onTransitComplete;
   }, [onTransitComplete]);
@@ -907,7 +946,14 @@ export function InfiniteWorld({
       const inSignatureDistrict = districts.some(
         (district) => Math.hypot(x - district.x, z - district.z) < 11.5,
       );
-      return inTownGreen || inHeroHouse || inSignatureDistrict;
+      const inDistrictResidence = districts.some(
+        (district) =>
+          Math.abs(x - district.x) < 4.2 &&
+          Math.abs(z - (district.z - 14)) < 4.1,
+      );
+      return (
+        inTownGreen || inHeroHouse || inSignatureDistrict || inDistrictResidence
+      );
     }
 
     const scene = new THREE.Scene();
@@ -1947,6 +1993,12 @@ export function InfiniteWorld({
       train: null as THREE.Group | null,
     };
     let heroHouse: HouseInterior | null = null;
+    const districtInteriors: DistrictInterior[] = [];
+    const districtInteriorLights: Array<{
+      biome: BiomeId;
+      light: THREE.PointLight;
+      revealAt: number;
+    }> = [];
 
     function addPiece(
       object: THREE.Object3D,
@@ -4031,6 +4083,760 @@ export function InfiniteWorld({
 
     BIOME_ATLAS.forEach(({ id }) => buildBiomeSignature(id));
 
+    // Every district receives a small, genuinely enterable residence/workshop.
+    // The pooled primitives keep the ten detailed interiors affordable while
+    // addPiece still lets every plank, wall, furnishing and ornament arrive on
+    // its own biome-progress beat.
+    const districtUnitBox = new THREE.BoxGeometry(1, 1, 1);
+    const districtUnitCylinder = new THREE.CylinderGeometry(1, 1, 1, 8);
+    const districtUnitSphere = new THREE.SphereGeometry(1, 9, 7);
+    const districtUnitCone = new THREE.ConeGeometry(1, 1, 7);
+    const districtUnitRing = new THREE.TorusGeometry(1, 0.16, 6, 16);
+    const districtResidenceNames: Record<BiomeId, string> = {
+      alpine: 'Cairn & Compass Lodge',
+      autumn: 'Copperleaf Bindery',
+      coastal: 'Saltglass Boatwright',
+      coral: 'Pearlwake Shellwright',
+      crystal: 'Prism Signal Lab',
+      desert: 'Saffron Wind Atelier',
+      marsh: 'Reedlight Apothecary',
+      meadow: 'Bramble & Beam Workshop',
+      moonlit: 'Lumen Orrery House',
+      volcanic: 'Cinderbell Smithy',
+    };
+
+    function buildDistrictResidence(biome: BiomeId) {
+      const district = districtWorldPosition(biome);
+      const centerX = district.x;
+      const centerZ = district.z - 14;
+      const width = 5.25;
+      const depth = 4.55;
+      const highDetail = !mobile || biome === config.biome;
+      const sampledGround = [
+        [0, 0],
+        [-width / 2, -depth / 2],
+        [width / 2, -depth / 2],
+        [-width / 2, depth / 2],
+        [width / 2, depth / 2],
+      ].map(([dx, dz]) => landmarkGround(centerX + dx, centerZ + dz));
+      const baseY = Math.max(...sampledGround) + 0.04;
+      const kit = materialKits[biome];
+      const focus = new THREE.Vector3(centerX, baseY + 0.5, centerZ);
+      const wall =
+        biome === 'alpine' || biome === 'volcanic'
+          ? kit.rock
+          : biome === 'moonlit' || biome === 'crystal'
+            ? kit.violet
+            : biome === 'coastal' || biome === 'coral'
+              ? kit.white
+              : biome === 'desert'
+                ? kit.sand
+                : kit.cream;
+      const roof =
+        biome === 'alpine'
+          ? kit.slate
+          : biome === 'marsh'
+            ? kit.foliageDark
+            : biome === 'coral'
+              ? kit.pearl
+              : biome === 'crystal' || biome === 'moonlit'
+                ? kit.violet
+                : biome === 'volcanic'
+                  ? kit.iron
+                  : kit.red;
+      const trim =
+        biome === 'crystal'
+          ? kit.copper
+          : biome === 'coastal' || biome === 'coral'
+            ? kit.teal
+            : biome === 'volcanic'
+              ? kit.iron
+              : kit.darkWood;
+      const accent =
+        biome === 'volcanic'
+          ? kit.lava
+          : biome === 'crystal' || biome === 'moonlit'
+            ? kit.crystal
+            : biome === 'coral'
+              ? kit.pearl
+              : biome === 'desert' || biome === 'autumn'
+                ? kit.pumpkin
+                : kit.gold;
+      const roofs: THREE.Object3D[] = [];
+      const add = (object: THREE.Object3D, revealAt: number) =>
+        addPiece(object, revealAt, focus, biome);
+      const box = (
+        size: [number, number, number],
+        material: THREE.Material,
+        position: [number, number, number],
+        revealAt: number,
+        collider = false,
+        castShadow = true,
+      ) => {
+        const object = mesh(districtUnitBox, material, position, castShadow);
+        object.scale.set(...size);
+        add(object, revealAt);
+        if (collider)
+          addCollider(
+            position[0],
+            position[1],
+            position[2],
+            size[0],
+            size[1],
+            size[2],
+            revealAt,
+            biome,
+          );
+        return object;
+      };
+      const cylinder = (
+        radius: number,
+        height: number,
+        material: THREE.Material,
+        position: [number, number, number],
+        revealAt: number,
+        castShadow = true,
+      ) => {
+        const object = mesh(
+          districtUnitCylinder,
+          material,
+          position,
+          castShadow,
+        );
+        object.scale.set(radius, height, radius);
+        return add(object, revealAt);
+      };
+      const sphere = (
+        radius: number,
+        material: THREE.Material,
+        position: [number, number, number],
+        revealAt: number,
+      ) => {
+        const object = mesh(districtUnitSphere, material, position, false);
+        object.scale.setScalar(radius);
+        return add(object, revealAt);
+      };
+
+      // Six individually fitted piers bridge small variations in the terrain.
+      for (let pier = 0; pier < 6; pier += 1) {
+        const dx = pier % 2 ? width / 2 - 0.42 : -width / 2 + 0.42;
+        const dz = -depth / 2 + 0.42 + Math.floor(pier / 2) * 1.82;
+        const ground = landmarkGround(centerX + dx, centerZ + dz);
+        const pierHeight = Math.max(0.28, baseY + 0.2 - ground);
+        box(
+          [0.46, pierHeight, 0.46],
+          biome === 'marsh' || biome === 'coastal' || biome === 'coral'
+            ? trim
+            : kit.rock,
+          [centerX + dx, ground + pierHeight / 2, centerZ + dz],
+          0.035 + pier * 0.006,
+        );
+      }
+
+      const floorPlanks = highDetail ? 15 : 6;
+      for (let plank = 0; plank < floorPlanks; plank += 1) {
+        const z = centerZ - depth / 2 + (depth / floorPlanks) * (plank + 0.5);
+        box(
+          [width - 0.28, 0.1, depth / floorPlanks - 0.025],
+          plank % 5 === 0 ? trim : kit.bark,
+          [centerX, baseY + 0.25, z],
+          0.07 + plank * 0.004,
+        );
+      }
+      const porchPlanks = highDetail ? 7 : 3;
+      for (let plank = 0; plank < porchPlanks; plank += 1)
+        box(
+          [width - 0.72, 0.1, 0.58 / porchPlanks - 0.018],
+          kit.bark,
+          [
+            centerX,
+            baseY + 0.24,
+            centerZ + depth / 2 + 0.16 + plank * (0.58 / porchPlanks),
+          ],
+          0.112 + plank * 0.004,
+        );
+      box(
+        [1.45, 0.16, 0.42],
+        kit.rock,
+        [centerX, baseY + 0.12, centerZ + depth / 2 + 0.78],
+        0.145,
+      );
+
+      const wallBottom = baseY + 0.3;
+      const lowerHeight = 2.24;
+      const lowerY = wallBottom + lowerHeight / 2;
+      const doorwayWidth = 1.28;
+      const frontSegment = (width - doorwayWidth) / 2;
+      const frontOffset = doorwayWidth / 2 + frontSegment / 2;
+      box(
+        [frontSegment, lowerHeight, 0.17],
+        wall,
+        [centerX - frontOffset, lowerY, centerZ + depth / 2],
+        0.19,
+        true,
+      );
+      box(
+        [frontSegment, lowerHeight, 0.17],
+        wall,
+        [centerX + frontOffset, lowerY, centerZ + depth / 2],
+        0.205,
+        true,
+      );
+      // The high lintel leaves a full-height, collision-free door gap.
+      box(
+        [doorwayWidth, 0.34, 0.17],
+        wall,
+        [centerX, baseY + 2.37, centerZ + depth / 2],
+        0.22,
+        true,
+      );
+      box(
+        [width, lowerHeight, 0.17],
+        wall,
+        [centerX, lowerY, centerZ - depth / 2],
+        0.235,
+        true,
+      );
+      box(
+        [0.17, lowerHeight, depth],
+        wall,
+        [centerX - width / 2, lowerY, centerZ],
+        0.25,
+        true,
+      );
+      box(
+        [0.17, lowerHeight, depth],
+        wall,
+        [centerX + width / 2, lowerY, centerZ],
+        0.265,
+        true,
+      );
+
+      // Exposed posts and rails keep the modular construction legible.
+      for (const dx of [-width / 2 + 0.08, 0, width / 2 - 0.08]) {
+        box(
+          [0.12, 2.44, 0.12],
+          trim,
+          [centerX + dx, baseY + 1.49, centerZ + depth / 2 + 0.11],
+          0.282 + (dx + width / 2) * 0.003,
+        );
+        if (highDetail)
+          box(
+            [0.12, 2.44, 0.12],
+            trim,
+            [centerX + dx, baseY + 1.49, centerZ - depth / 2 - 0.11],
+            0.294 + (dx + width / 2) * 0.003,
+          );
+      }
+      box(
+        [width + 0.18, 0.12, 0.13],
+        trim,
+        [centerX, baseY + 0.36, centerZ + depth / 2 + 0.11],
+        0.307,
+      );
+      for (const side of [-1, 1])
+        box(
+          [0.13, 2.38, 0.14],
+          trim,
+          [
+            centerX + side * (doorwayWidth / 2 + 0.08),
+            baseY + 1.48,
+            centerZ + depth / 2 + 0.12,
+          ],
+          0.314 + (side > 0 ? 0.006 : 0),
+        );
+
+      // The leaf is permanently propped open, so the doorway reads clearly
+      // from outside and never creates a hidden collision plane.
+      const doorPivot = new THREE.Group();
+      doorPivot.position.set(
+        centerX - doorwayWidth / 2,
+        baseY + 0.31,
+        centerZ + depth / 2 + 0.14,
+      );
+      const doorLeaf = mesh(districtUnitBox, trim, [doorwayWidth / 2, 0.92, 0]);
+      doorLeaf.scale.set(doorwayWidth - 0.09, 1.84, 0.11);
+      const doorBrace = mesh(
+        districtUnitBox,
+        accent,
+        [doorwayWidth / 2, 0.92, 0.065],
+        false,
+      );
+      doorBrace.scale.set(0.07, 1.22, 0.06);
+      doorBrace.rotation.z = -0.48;
+      const doorKnob = mesh(
+        districtUnitSphere,
+        accent,
+        [doorwayWidth - 0.18, 0.92, 0.13],
+        false,
+      );
+      doorKnob.scale.setScalar(0.055);
+      doorPivot.add(doorLeaf, doorBrace, doorKnob);
+      doorPivot.rotation.y = -1.12;
+      add(doorPivot, 0.328);
+
+      const frontWindowX = [-1.66, 1.66];
+      frontWindowX.forEach((dx, index) => {
+        box(
+          [0.72, 0.68, 0.045],
+          kit.window,
+          [centerX + dx, baseY + 1.48, centerZ + depth / 2 + 0.105],
+          0.345 + index * 0.012,
+          false,
+          false,
+        );
+        box(
+          [0.8, 0.08, 0.09],
+          trim,
+          [centerX + dx, baseY + 1.09, centerZ + depth / 2 + 0.13],
+          0.35 + index * 0.012,
+        );
+        if (highDetail) {
+          box(
+            [0.07, 0.72, 0.07],
+            trim,
+            [centerX + dx, baseY + 1.48, centerZ + depth / 2 + 0.13],
+            0.354 + index * 0.012,
+          );
+          box(
+            [0.76, 0.06, 0.07],
+            trim,
+            [centerX + dx, baseY + 1.48, centerZ + depth / 2 + 0.13],
+            0.358 + index * 0.012,
+          );
+        }
+      });
+      box(
+        [0.045, 0.64, 0.76],
+        kit.window,
+        [centerX + width / 2 + 0.105, baseY + 1.5, centerZ - 0.82],
+        0.378,
+        false,
+        false,
+      );
+
+      // Nine short treads lead to a usable loft and rear landing.
+      const stairCount = 9;
+      for (let step = 0; step < stairCount; step += 1) {
+        const amount = step / (stairCount - 1);
+        const height = 0.18 + amount * 1.98;
+        box(
+          [0.92, height, 0.31],
+          step % 3 === 0 ? trim : kit.bark,
+          [
+            centerX - 1.78,
+            baseY + 0.28 + height / 2,
+            centerZ + 1.17 - amount * 2.5,
+          ],
+          0.395 + step * 0.009,
+        );
+      }
+      if (highDetail)
+        for (let post = 0; post < 5; post += 1) {
+          const amount = post / 4;
+          box(
+            [0.045, 0.68, 0.045],
+            trim,
+            [
+              centerX - 1.26,
+              baseY + 0.88 + amount * 1.65,
+              centerZ + 1.16 - amount * 2.48,
+            ],
+            0.43 + post * 0.008,
+          );
+        }
+
+      const loftPlanks = highDetail ? 11 : 4;
+      for (let plank = 0; plank < loftPlanks; plank += 1) {
+        const z =
+          centerZ -
+          depth / 2 +
+          0.18 +
+          plank * ((depth - 0.36) / Math.max(1, loftPlanks - 1));
+        box(
+          [3.25, 0.1, highDetail ? 0.34 : 0.78],
+          kit.bark,
+          [centerX + 0.76, baseY + 2.43, z],
+          0.48 + plank * 0.006,
+        );
+      }
+      box(
+        [1.28, 0.1, 0.88],
+        kit.bark,
+        [centerX - 1.76, baseY + 2.43, centerZ - 1.75],
+        0.535,
+      );
+
+      // Knee walls contain the upper floor while the stair opening remains free.
+      box(
+        [width, 0.78, 0.16],
+        wall,
+        [centerX, baseY + 2.84, centerZ + depth / 2],
+        0.55,
+        true,
+      );
+      box(
+        [width, 0.78, 0.16],
+        wall,
+        [centerX, baseY + 2.84, centerZ - depth / 2],
+        0.562,
+        true,
+      );
+      box(
+        [0.16, 0.78, depth],
+        wall,
+        [centerX - width / 2, baseY + 2.84, centerZ],
+        0.574,
+        true,
+      );
+      box(
+        [0.16, 0.78, depth],
+        wall,
+        [centerX + width / 2, baseY + 2.84, centerZ],
+        0.586,
+        true,
+      );
+      box(
+        [0.68, 0.46, 0.045],
+        kit.window,
+        [centerX + 1.25, baseY + 2.88, centerZ + depth / 2 + 0.1],
+        0.595,
+        false,
+        false,
+      );
+
+      // A working ground-floor bench, shelf wall, stools and hand tools.
+      box(
+        [1.78, 0.14, 0.7],
+        kit.bark,
+        [centerX + 1.08, baseY + 0.91, centerZ - 1.53],
+        0.61,
+        true,
+      );
+      for (const dx of [-0.73, 0.73])
+        for (const dz of [-0.23, 0.23])
+          box(
+            [0.09, 0.65, 0.09],
+            trim,
+            [centerX + 1.08 + dx, baseY + 0.59, centerZ - 1.53 + dz],
+            0.616 + (dx + dz + 2) * 0.002,
+          );
+      for (let shelf = 0; shelf < 3; shelf += 1)
+        box(
+          [1.55, 0.08, 0.28],
+          trim,
+          [centerX + 0.85, baseY + 1.28 + shelf * 0.39, centerZ - 2.02],
+          0.635 + shelf * 0.008,
+        );
+      const smallProps = highDetail ? 8 : 2;
+      for (let prop = 0; prop < smallProps; prop += 1) {
+        cylinder(
+          0.055 + (prop % 3) * 0.018,
+          0.14 + (prop % 2) * 0.08,
+          prop % 3 === 0 ? accent : prop % 3 === 1 ? kit.window : kit.copper,
+          [
+            centerX + 0.45 + (prop % 4) * 0.31,
+            baseY + 1.09 + Math.floor(prop / 4) * 0.78,
+            centerZ - 1.5,
+          ],
+          0.662 + prop * 0.004,
+          false,
+        );
+      }
+      box(
+        [0.56, 0.09, 0.56],
+        kit.bark,
+        [centerX + 1.66, baseY + 0.62, centerZ + 0.15],
+        0.69,
+      );
+      for (const dx of [-0.21, 0.21])
+        for (const dz of [-0.21, 0.21])
+          box(
+            [0.06, 0.5, 0.06],
+            trim,
+            [centerX + 1.66 + dx, baseY + 0.41, centerZ + 0.15 + dz],
+            0.694 + (dx + dz + 1) * 0.003,
+          );
+
+      // The loft is furnished as a tiny resident room rather than an empty shelf.
+      box(
+        [1.5, 0.24, 1.72],
+        trim,
+        [centerX + 1.35, baseY + 2.61, centerZ - 0.92],
+        0.715,
+        true,
+      );
+      box(
+        [1.38, 0.16, 1.5],
+        biome === 'moonlit' || biome === 'crystal' ? kit.violet : kit.cream,
+        [centerX + 1.35, baseY + 2.8, centerZ - 0.92],
+        0.724,
+      );
+      box(
+        [1.38, 0.18, 0.4],
+        accent,
+        [centerX + 1.35, baseY + 2.88, centerZ - 1.46],
+        0.732,
+      );
+      box(
+        [0.72, 0.46, 0.62],
+        kit.bark,
+        [centerX + 1.82, baseY + 2.68, centerZ + 1.34],
+        0.741,
+        true,
+      );
+      box(
+        [0.58, 0.07, 0.48],
+        accent,
+        [centerX + 1.82, baseY + 2.93, centerZ + 1.34],
+        0.748,
+      );
+
+      const roofLeft = box(
+        [3.2, 0.18, depth + 0.58],
+        roof,
+        [centerX - 1.2, baseY + 3.49, centerZ],
+        0.765,
+      );
+      roofLeft.rotation.z = -0.53;
+      const roofRight = box(
+        [3.2, 0.18, depth + 0.58],
+        roof,
+        [centerX + 1.2, baseY + 3.49, centerZ],
+        0.778,
+      );
+      roofRight.rotation.z = 0.53;
+      roofs.push(roofLeft, roofRight);
+      const ridge = box(
+        [0.22, 0.2, depth + 0.68],
+        accent,
+        [centerX, baseY + 4.18, centerZ],
+        0.793,
+      );
+      roofs.push(ridge);
+
+      // Hanging sign and threshold lantern identify this as an inhabited place.
+      box(
+        [1.42, 0.4, 0.1],
+        trim,
+        [centerX - 1.58, baseY + 2.42, centerZ + depth / 2 + 0.42],
+        0.81,
+      );
+      box(
+        [0.06, 0.64, 0.06],
+        kit.iron,
+        [centerX + 0.9, baseY + 2.2, centerZ + depth / 2 + 0.38],
+        0.818,
+      );
+      sphere(
+        0.13,
+        kit.gold,
+        [centerX + 0.9, baseY + 1.92, centerZ + depth / 2 + 0.38],
+        0.826,
+      );
+
+      // Each workshop gets one small silhouette and craft vignette unique to
+      // its biome, all assembled from the same pooled low-poly primitives.
+      if (biome === 'meadow') {
+        for (let planter = 0; planter < (highDetail ? 5 : 2); planter += 1) {
+          box(
+            [0.42, 0.25, 0.34],
+            kit.bark,
+            [
+              centerX - 1.05 + planter * 0.52,
+              baseY + 0.4,
+              centerZ + depth / 2 + 0.54,
+            ],
+            0.84 + planter * 0.008,
+          );
+          sphere(
+            0.13,
+            planter % 2 ? kit.bloom : kit.foliage,
+            [
+              centerX - 1.05 + planter * 0.52,
+              baseY + 0.67,
+              centerZ + depth / 2 + 0.54,
+            ],
+            0.844 + planter * 0.008,
+          );
+        }
+      } else if (biome === 'alpine') {
+        box(
+          [0.48, 1.38, 0.48],
+          kit.rock,
+          [centerX + 1.78, baseY + 4.03, centerZ - 1.18],
+          0.85,
+        );
+        box(
+          [0.6, 0.14, 0.6],
+          kit.snow,
+          [centerX + 1.78, baseY + 4.77, centerZ - 1.18],
+          0.862,
+        );
+      } else if (biome === 'autumn') {
+        const books = highDetail ? 9 : 3;
+        for (let book = 0; book < books; book += 1)
+          box(
+            [0.09 + (book % 2) * 0.025, 0.3 + (book % 3) * 0.06, 0.2],
+            book % 2 ? kit.pumpkin : kit.red,
+            [centerX + 0.05 + book * 0.13, baseY + 1.17, centerZ - 1.48],
+            0.84 + book * 0.006,
+            false,
+            false,
+          );
+      } else if (biome === 'coastal') {
+        const ring = mesh(
+          districtUnitRing,
+          kit.red,
+          [centerX + 1.55, baseY + 1.5, centerZ + depth / 2 + 0.32],
+          false,
+        );
+        ring.scale.setScalar(0.38);
+        add(ring, 0.85);
+        cylinder(
+          0.045,
+          2.25,
+          kit.darkWood,
+          [centerX - 2.15, baseY + 1.42, centerZ + 2.8],
+          0.862,
+        );
+      } else if (biome === 'coral') {
+        for (let branch = 0; branch < (highDetail ? 7 : 3); branch += 1) {
+          const coral = mesh(
+            districtUnitCone,
+            branch % 2 ? kit.bloom : kit.pearl,
+            [
+              centerX - 1.5 + branch * 0.22,
+              baseY + 0.66 + (branch % 3) * 0.08,
+              centerZ + depth / 2 + 0.55,
+            ],
+            false,
+          );
+          coral.scale.set(0.09, 0.48 + (branch % 3) * 0.12, 0.09);
+          coral.rotation.z = (branch - 3) * 0.08;
+          add(coral, 0.84 + branch * 0.007);
+        }
+      } else if (biome === 'volcanic') {
+        box(
+          [1.05, 0.38, 0.75],
+          kit.rock,
+          [centerX - 0.65, baseY + 0.52, centerZ - 1.55],
+          0.842,
+          true,
+        );
+        box(
+          [0.72, 0.07, 0.46],
+          kit.lava,
+          [centerX - 0.65, baseY + 0.75, centerZ - 1.55],
+          0.855,
+          false,
+          false,
+        );
+        const hood = mesh(districtUnitCone, kit.iron, [
+          centerX - 0.65,
+          baseY + 1.62,
+          centerZ - 1.55,
+        ]);
+        hood.scale.set(0.72, 0.9, 0.72);
+        hood.rotation.z = Math.PI;
+        add(hood, 0.87);
+      } else if (biome === 'desert') {
+        box(
+          [3.4, 0.07, 1.25],
+          kit.red,
+          [centerX, baseY + 2.72, centerZ + depth / 2 + 0.78],
+          0.842,
+          false,
+          false,
+        );
+        for (const dx of [-1.55, 1.55])
+          cylinder(
+            0.05,
+            2.4,
+            trim,
+            [centerX + dx, baseY + 1.48, centerZ + depth / 2 + 0.78],
+            0.853 + (dx > 0 ? 0.008 : 0),
+          );
+      } else if (biome === 'marsh') {
+        for (let jar = 0; jar < (highDetail ? 7 : 3); jar += 1) {
+          cylinder(
+            0.08 + (jar % 2) * 0.02,
+            0.18 + (jar % 3) * 0.05,
+            jar % 2 ? kit.window : kit.bloom,
+            [centerX + 0.35 + jar * 0.18, baseY + 1.13, centerZ - 1.5],
+            0.84 + jar * 0.007,
+            false,
+          );
+        }
+        sphere(
+          0.24,
+          kit.foliage,
+          [centerX - 2.05, baseY + 0.58, centerZ + depth / 2 + 0.68],
+          0.89,
+        );
+      } else if (biome === 'moonlit') {
+        const orrery = mesh(
+          districtUnitRing,
+          kit.copper,
+          [centerX - 0.25, baseY + 1.28, centerZ - 1.52],
+          false,
+        );
+        orrery.scale.setScalar(0.36);
+        orrery.rotation.x = Math.PI / 2;
+        add(orrery, 0.845);
+        sphere(
+          0.13,
+          kit.crystal,
+          [centerX - 0.25, baseY + 1.28, centerZ - 1.52],
+          0.858,
+        );
+      } else {
+        for (let shard = 0; shard < (highDetail ? 6 : 3); shard += 1) {
+          const crystal = mesh(
+            districtUnitCone,
+            shard % 2 ? kit.crystal : kit.pearl,
+            [
+              centerX - 1.6 + shard * 0.42,
+              baseY + 0.62 + (shard % 2) * 0.12,
+              centerZ + depth / 2 + 0.62,
+            ],
+            false,
+          );
+          crystal.scale.set(
+            0.13 + (shard % 3) * 0.035,
+            0.72 + (shard % 3) * 0.18,
+            0.13 + (shard % 3) * 0.035,
+          );
+          crystal.rotation.z = (shard - 2.5) * 0.07;
+          add(crystal, 0.84 + shard * 0.008);
+        }
+      }
+
+      if (!mobile) {
+        const warmLight = new THREE.PointLight('#ffd68e', 0, 7.5, 2);
+        warmLight.position.set(centerX, baseY + 1.72, centerZ + 0.2);
+        scene.add(warmLight);
+        districtInteriorLights.push({
+          biome,
+          light: warmLight,
+          revealAt: 0.345,
+        });
+      }
+      districtInteriors.push({
+        baseY,
+        biome,
+        centerX,
+        centerZ,
+        depth,
+        name: districtResidenceNames[biome],
+        revealAt: 0.07,
+        roofs,
+        width,
+      });
+    }
+
+    BIOME_ATLAS.forEach(({ id }) => buildDistrictResidence(id));
+
     const cottageX = 2.8;
     const cottageZ = -2.4;
     const cottageY = landmarkGround(cottageX, cottageZ);
@@ -4999,89 +5805,30 @@ export function InfiniteWorld({
 
     const residentDefinitions: Array<{
       biome: BiomeId;
+      id: string;
       name: string;
       role: string;
       ox: number;
       oz: number;
-    }> = [
-      {
-        biome: 'meadow',
-        name: 'Mara Reed',
-        role: 'guild cartographer',
-        ox: 6,
-        oz: -5,
-      },
-      {
-        biome: 'meadow',
-        name: 'Theo Bramble',
-        role: 'apiary keeper',
-        ox: -7,
-        oz: 4,
-      },
-      {
-        biome: 'alpine',
-        name: 'Ivo Cairn',
-        role: 'ridge ranger',
-        ox: -6,
-        oz: 3,
-      },
-      {
-        biome: 'autumn',
-        name: 'Lark Quill',
-        role: 'canopy archivist',
-        ox: 7,
-        oz: -4,
-      },
-      {
-        biome: 'coastal',
-        name: 'Nessa Tide',
-        role: 'harbor keeper',
-        ox: -7,
-        oz: 3,
-      },
-      {
-        biome: 'coral',
-        name: 'Cori Pearl',
-        role: 'reef tender',
-        ox: 5,
-        oz: -4,
-      },
-      {
-        biome: 'volcanic',
-        name: 'Ash Bellows',
-        role: 'forge steward',
-        ox: -6,
-        oz: -4,
-      },
-      {
-        biome: 'desert',
-        name: 'Dune Saffron',
-        role: 'archive conservator',
-        ox: 6,
-        oz: 4,
-      },
-      {
-        biome: 'marsh',
-        name: 'Fen Willow',
-        role: 'bog botanist',
-        ox: -5,
-        oz: 5,
-      },
-      {
-        biome: 'moonlit',
-        name: 'Suri Lumen',
-        role: 'well astronomer',
-        ox: 6,
-        oz: 3,
-      },
-      {
-        biome: 'crystal',
-        name: 'Vela Prism',
-        role: 'signal researcher',
-        ox: -6,
-        oz: 4,
-      },
-    ];
+      unlockStage: number;
+    }> = BIOME_ATLAS.flatMap(({ id: biome }, biomeIndex) =>
+      LIVING_TOWNS[biome].residents.map((resident, residentIndex) => {
+        const routeAngle =
+          (biomeIndex / BIOME_ATLAS.length) * Math.PI * 2 +
+          residentIndex * 2.08 +
+          0.4;
+        const radius = 5.3 + residentIndex * 1.35;
+        return {
+          biome,
+          id: resident.id,
+          name: resident.name,
+          role: resident.role,
+          ox: Math.cos(routeAngle) * radius,
+          oz: Math.sin(routeAngle) * (radius * 0.8),
+          unlockStage: resident.unlockStage,
+        };
+      }),
+    );
     const npcRigs: NpcRig[] = residentDefinitions.map((resident, index) => {
       const center = districtWorldPosition(resident.biome);
       const kit = materialKits[resident.biome];
@@ -5134,13 +5881,18 @@ export function InfiniteWorld({
         point.y = landmarkGround(point.x, point.z);
       });
       root.position.copy(route[0]);
+      root.visible =
+        townStagesRef.current[resident.biome] >= resident.unlockStage;
       scene.add(root);
       return {
+        biome: resident.biome,
+        id: resident.id,
         label,
         phase: hash01(rootSeed, 'resident-phase', index) * route.length,
         root,
         route,
         speed: 0.065 + hash01(rootSeed, 'resident-speed', index) * 0.035,
+        unlockStage: resident.unlockStage,
       };
     });
 
@@ -6055,7 +6807,12 @@ export function InfiniteWorld({
     const cameraDelta = new THREE.Vector3();
     const lastPipPosition = pip.root.position.clone();
     let houseFloor: 0 | 1 = 0;
+    let districtHouseFloor: 0 | 1 = 0;
     let insideHeroHouse = false;
+    let activeDistrictInterior: DistrictInterior | null = null;
+    let nearbyResidentInitialized = false;
+    let lastNearbyResidentId: string | null = null;
+    let lastLocationCallbackAt = 0;
     let previousViewMode = viewModeRef.current;
     let elapsed = 0;
     let lastFrameAt = performance.now();
@@ -6074,8 +6831,36 @@ export function InfiniteWorld({
       label.style.opacity = visible ? '1' : '0';
     }
 
+    function playerLocationSnapshot() {
+      const nearest = nearestDistricts(
+        pip.root.position.x,
+        pip.root.position.z,
+      )[0].district;
+      const locationLabel =
+        insideHeroHouse && heroHouse
+          ? `${heroHouse.name} · ${houseFloor === 1 ? 'upstairs' : 'ground floor'}`
+          : activeDistrictInterior
+            ? `${activeDistrictInterior.name} · ${districtHouseFloor === 1 ? 'loft' : 'workshop floor'}`
+            : `${nearest.name} · outdoors`;
+      return {
+        biome: activeDistrictInterior?.biome ?? nearest.id,
+        location: locationLabel,
+        x: pip.root.position.x,
+        z: pip.root.position.z,
+      };
+    }
+
     function updateResidents() {
+      let nearestResidentId: string | null = null;
+      let nearestResidentDistance = 6.5;
       for (const resident of npcRigs) {
+        const unlocked =
+          townStagesRef.current[resident.biome] >= resident.unlockStage;
+        resident.root.visible = unlocked;
+        if (!unlocked) {
+          showLabel(resident.label, false);
+          continue;
+        }
         if (!reduceMotion) {
           const routePosition =
             (elapsed * resident.speed + resident.phase) % resident.route.length;
@@ -6094,8 +6879,21 @@ export function InfiniteWorld({
             resident.root.position.z - previousZ,
           );
         }
-        const near = resident.root.position.distanceTo(pip.root.position) < 16;
+        const distance = resident.root.position.distanceTo(pip.root.position);
+        const near = distance < 16;
         showLabel(resident.label, !mobile && near && !photoModeRef.current);
+        if (distance < nearestResidentDistance) {
+          nearestResidentDistance = distance;
+          nearestResidentId = resident.id;
+        }
+      }
+      if (
+        !nearbyResidentInitialized ||
+        nearestResidentId !== lastNearbyResidentId
+      ) {
+        nearbyResidentInitialized = true;
+        lastNearbyResidentId = nearestResidentId;
+        onNearbyResidentChangeRef.current?.(nearestResidentId);
       }
     }
 
@@ -6544,6 +7342,15 @@ export function InfiniteWorld({
           0.24,
           daylight,
         );
+      for (const interiorLight of districtInteriorLights) {
+        const reveal = smoothstep(
+          interiorLight.revealAt,
+          interiorLight.revealAt + 0.025,
+          progressForBiome(interiorLight.biome),
+        );
+        interiorLight.light.intensity =
+          reveal * THREE.MathUtils.lerp(0.82, 0.08, daylight);
+      }
       const buildProgress = effectiveProgress();
       const globalBuildProgress = effectiveGlobalProgress();
       const rememberedWeather = weatherMemoryRef.current;
@@ -6692,6 +7499,7 @@ export function InfiniteWorld({
         heightAt(pip.root.position.x, pip.root.position.z),
       );
       insideHeroHouse = false;
+      activeDistrictInterior = null;
       if (heroHouse && globalBuildProgress >= 0.07) {
         const localX = pip.root.position.x - heroHouse.centerX;
         const localZ = pip.root.position.z - heroHouse.centerZ;
@@ -6723,6 +7531,51 @@ export function InfiniteWorld({
           heroHouse.roofs.forEach((roofObject) => {
             roofObject.visible = false;
           });
+      }
+      if (!insideHeroHouse) {
+        for (const interior of districtInteriors) {
+          if (progressForBiome(interior.biome) < interior.revealAt) continue;
+          const localX = pip.root.position.x - interior.centerX;
+          const localZ = pip.root.position.z - interior.centerZ;
+          if (
+            Math.abs(localX) < interior.width / 2 - 0.13 &&
+            Math.abs(localZ) < interior.depth / 2 - 0.13
+          ) {
+            activeDistrictInterior = interior;
+            break;
+          }
+        }
+      }
+      if (activeDistrictInterior) {
+        const localX = pip.root.position.x - activeDistrictInterior.centerX;
+        const localZ = pip.root.position.z - activeDistrictInterior.centerZ;
+        const onStairs =
+          localX > -2.32 &&
+          localX < -1.18 &&
+          localZ > -1.48 &&
+          localZ < 1.38 &&
+          progressForBiome(activeDistrictInterior.biome) >= 0.48;
+        if (onStairs) {
+          const stairProgress = THREE.MathUtils.clamp(
+            (1.17 - localZ) / 2.5,
+            0,
+            1,
+          );
+          targetFeetY =
+            activeDistrictInterior.baseY + 0.3 + stairProgress * 2.18;
+          if (stairProgress > 0.9) districtHouseFloor = 1;
+          else if (stairProgress < 0.1) districtHouseFloor = 0;
+        } else {
+          targetFeetY =
+            activeDistrictInterior.baseY +
+            (districtHouseFloor === 1 ? 2.49 : 0.31);
+        }
+        if (viewModeRef.current === 'third')
+          activeDistrictInterior.roofs.forEach((roofObject) => {
+            roofObject.visible = false;
+          });
+      } else {
+        districtHouseFloor = 0;
       }
       pip.root.position.y = THREE.MathUtils.damp(
         pip.root.position.y,
@@ -6833,6 +7686,8 @@ export function InfiniteWorld({
 
       const currentViewMode = viewModeRef.current;
       const photoActive = photoModeRef.current;
+      if (photoActive && document.pointerLockElement === renderer.domElement)
+        document.exitPointerLock();
       const targetFov = photoActive
         ? currentViewMode === 'first'
           ? 62
@@ -6941,14 +7796,15 @@ export function InfiniteWorld({
             (label.biome === config.biome && distanceSquared < 28 ** 2));
         showLabel(label.element, shouldShow);
       }
+      if (now - lastLocationCallbackAt >= 200) {
+        lastLocationCallbackAt = now;
+        onPlayerLocationChangeRef.current?.(playerLocationSnapshot());
+      }
       if (controls.enabled) controls.update();
       renderer.render(scene, camera);
       labelRenderer.render(scene, camera);
       if (frame % 45 === 0) {
-        const nearest = nearestDistricts(
-          pip.root.position.x,
-          pip.root.position.z,
-        )[0].district;
+        const locationSnapshot = playerLocationSnapshot();
         const nextPhaseLabel =
           solarPhase < 0.18 || solarPhase >= 0.9
             ? 'Night'
@@ -6968,11 +7824,7 @@ export function InfiniteWorld({
             ),
           ),
         );
-        setLocation(
-          insideHeroHouse && heroHouse
-            ? `${heroHouse.name} · ${houseFloor === 1 ? 'upstairs' : 'ground floor'}`
-            : `${nearest.name} · outdoors`,
-        );
+        setLocation(locationSnapshot.location);
       }
       frame += 1;
     }

@@ -1,4 +1,11 @@
 import { BIOME_BY_ID, type BiomeId } from './world-config';
+import {
+  createDefaultLivingTownState,
+  normalizeLivingTownState,
+  type LivingTownState,
+} from './living-town';
+
+export type { LivingTownState } from './living-town';
 
 export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 export type DecorationKind =
@@ -31,6 +38,7 @@ export type DecorationPlacement = {
 export type WorldSystemState = {
   cofocusEnabled: boolean;
   decorations: DecorationPlacement[];
+  livingTown: LivingTownState;
   season: SeasonId;
   weatherMemory: WeatherMemory;
   wildlifeSeen: string[];
@@ -264,6 +272,7 @@ export function createDefaultWorldSystemState(): WorldSystemState {
   return {
     cofocusEnabled: false,
     decorations: [],
+    livingTown: createDefaultLivingTownState(),
     season: seasonForDate(),
     weatherMemory: { heat: 0.16, rain: 0.18, snow: 0 },
     wildlifeSeen: [],
@@ -325,6 +334,7 @@ export function normalizeWorldSystemState(value: unknown): WorldSystemState {
   return {
     cofocusEnabled: candidate.cofocusEnabled === true,
     decorations,
+    livingTown: normalizeLivingTownState(candidate.livingTown),
     season,
     weatherMemory: {
       heat: boundedMeter(weather.heat),

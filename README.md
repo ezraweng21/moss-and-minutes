@@ -6,7 +6,7 @@ Moss & Minutes is a focus timer that grows one detailed, explorable storybook co
 - Source hosting: designed for a private GitHub repository
 - World: one connected, bounded continent roughly 440 metres across
 - Exploration: responsive desktop and touch controls, walk/run movement, first person, and a living day/night cycle
-- Living systems: seasons, remembered weather, residents, wildlife, transit, decorating, photo mode, build replay, and optional local spirits
+- Living systems: persistent town projects, resources, residents and bonds, quests, ecology, festivals, seasons, wildlife, transit, decorating, photo mode, build replay, and optional local spirits
 - Persistence: Cloudflare D1 for signed-in accounts, browser `localStorage` for guests
 - Authentication: private Google OpenID Connect flow, once configured
 
@@ -19,6 +19,8 @@ The earlier infinite-world experiment has been replaced by a deliberately bounde
 The interface has been polished for narrow phones through wide desktop screens. The main layout avoids horizontal overflow, scene tools collapse at smaller breakpoints, and primary buttons, movement controls, camera controls, and timer adjustments use enlarged, touch-friendly targets. Keyboard, mouse, touch, and pointer-lock paths remain available without requiring a separate mobile build.
 
 A real timer session advances only the selected district. Each district has an independent twelve-chapter visual construction arc, for 120 visual chapters across the continent. Session and minute totals continue to accumulate after a district reaches chapter twelve, while its visual construction remains complete.
+
+The visual chapter and the Living Town simulation advance together but describe different scales. The chapter reveals fine-grained 3D construction; the simulation turns focused minutes into materials, project work, resident bonds, ecological recovery, quest progress, and a dated town chronicle. Each of the ten districts has five long-form civic projects, three named residents, and three authored quests, giving the connected continent 50 project stages, 30 residents, and 30 quest lines.
 
 During a timer:
 
@@ -41,7 +43,7 @@ A compact, clickable minimap stays over the 3D scene. The full continent atlas s
 
 - Press `M` anywhere outside a text field to open or close the full atlas.
 - Select a region in the minimap or full atlas to travel there. District changes are disabled while the timer is running.
-- The gold progress treatment shows how much of each district's twelve-chapter build has been saved.
+- The gold progress treatment shows how much of each district's twelve-chapter build has been saved. A separate live Pip marker follows the avatar across the minimap and full atlas, including while crossing biome borders.
 - Matching borders exist inside the 3D world as colored ground lines, paired territory posts, selected-border highlights, and physical arrival signboards. Nearby signs reveal the district name and signature, while the location pill reports the territory Pip is currently crossing.
 - The Atlas Lab changes the selected district, camera composition, ecology density, time, weather, and deterministic variation seed without erasing progress.
 
@@ -62,12 +64,23 @@ If the operating system requests reduced motion, the automatic sky movement star
 
 The continent's silhouette is reinforced by several authored mountain systems rather than terrain noise alone. Cloudstep Peaks has a multi-summit alpine chain; Cinderheart has volcanic massing around its caldera; Prismfall and Starfall gain crystal and moonlit ridges. These large forms sit on top of each district's smaller terrain rules, cliffs, terraces, waterways, vegetation, and landmark geometry.
 
-## Living world systems
+## Living Town and world systems
+
+Press `T` to open the Living Town console. It has six responsive sections—Town Square, Build Yard, Quest Board, Neighbors, Town Wilds, and Chronicle—and turns the timer into a persistent town-building loop:
+
+- **Five shared resources:** Heartwood, Foundry Stone, Provisions, Town Lore, and Wonderlight are earned from real sessions and quest rewards. Each biome favors two resource types.
+- **Fifty staged civic projects:** every biome town progresses through five authored stages with its own work target, story, and unlock list. A session contributes work in proportion to its focused minutes; several stages can finish in one unusually long session without skipping their chronicle entries.
+- **Thirty residents and relationships:** each town has three named residents with a role, home, arrival stage, daily conversation, and persistent bond XP. Walk near a rendered resident and press `E`, or talk from the Neighbors section. One bond reward can be earned per resident per calendar day.
+- **Thirty quests:** session, minute, settlement, ecology, and relationship goals can be pinned, tracked, completed, and claimed for materials. The selected focus task appears on the quest board and is attached to the completed session's town memory.
+- **Ecology and events:** flora, fauna, and harmony improve gradually rather than appearing all at once. A deterministic four-day world event or festival highlights one biome and grants a clear session bonus there.
+- **Chronicle:** the most recent 48 project completions, focus sessions, conversations, and claimed quests form a readable local history. Duplicate session IDs are ignored so a retried save does not build twice.
+
+Living Town state is bounded and normalized before it is saved. Signed-in state syncs through D1; guest state remains in this browser. Town resources cap at 9,999, and old or malformed saves are safely filled with the current ten-town defaults.
 
 Press `P` to open the responsive World Systems console. The systems are intentionally bounded and deterministic so they remain smooth, saveable, and understandable rather than behaving like an unrestricted voxel editor.
 
 - **Seasons and remembered weather:** choose spring, summer, autumn, or winter. Ground color, canopy density, flowers, snow cover, puddles, ecology, and selected atmosphere respond across the continent. Completed sessions update small heat, rain, and snow memory meters, so recent weather leaves a gradual surface trace.
-- **Residents and community shelters:** eleven named simulated residents follow authored work, travel, and rest routines around the day/night cycle. Four open-sided community rooms give those routines additional readable destinations without pretending that every exterior landmark is a complete interior.
+- **Ambient residents and community shelters:** all 30 Living Town residents appear as approachable characters when their project stage unlocks, following short authored walking routes around their home district. Community rooms provide additional readable destinations.
 - **Wildlife field guide:** twelve biome-specific species move through their home districts. Walking close enough records a private sighting and fills its field-guide entry.
 - **Transit:** the Mossline Railway, Lantern Manta Ferry, Cloudstep Ridge Lift, and Emberwind Sand Skiff are usable fixed routes. A route animates the trip and then changes the selected destination district without awarding a focus session.
 - **Decorating plots:** place lanterns, benches, flower boxes, birdhouses, campfires, and waystones in deterministic plots. Each district has twelve bounded slots, and placements sync with a signed-in account or stay in browser storage for a guest.
@@ -76,7 +89,7 @@ Press `P` to open the responsive World Systems console. The systems are intentio
 
 ## The ten authored districts
 
-All district structures in this table are detailed exterior set pieces. The shared enterable building is documented separately below.
+Each district includes a detailed landmark complex plus a smaller, furnished residence or workshop that can be entered and explored. The shared Guildhall is documented separately below.
 
 | District                | Staged landmark and authored details                                                                                                                       |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -91,9 +104,11 @@ All district structures in this table are detailed exterior set pieces. The shar
 | **Glowfen Marsh**       | Fifty-two-plank stilt boardwalk, luminous pools, giant lilies, six raised houses, root-woven chapel, reed roof, and suspended marsh lights                 |
 | **Prismfall Frontier**  | Forty-eight-shard crystal canyon, seven modular research pods, circular refraction walk, seven-tier signal spire, orbital rings, and floating gravity orbs |
 
-## Atlas Hearth Guildhall and exploration
+## Enterable homes, workshops, and the Atlas Hearth Guildhall
 
-The continent has one shared, fully enterable building: the **Atlas Hearth Guildhall** near its centre. It is a two-storey interior assembled from separate geometry rather than one solid model:
+Every district now has a biome-specific, genuinely enterable two-level residence or workshop. These are assembled from separate foundations, floorboards, framing, wall sections, an open doorway, furniture, tools, warm interior light, stair treads, a loft opening, railings, and layered removable roofs. Their silhouettes and craft details change by biome—for example garden work in Mosswick, expedition equipment in Cloudstep, harbor gear in Tideglass, forge work in Cinderheart, and research equipment in Prismfall. Construction visibility is staged with the district's saved progress, dense lights are capped on smaller devices, and the roof hides while Pip is inside so the floor and loft remain readable.
+
+The largest shared interior is the **Atlas Hearth Guildhall** near the continent's centre. It is a two-storey interior assembled from separate geometry rather than one solid model:
 
 - 28 foundation stones and 24 ground-floor planks
 - Split wall geometry around a genuinely open doorway
@@ -105,7 +120,7 @@ The continent has one shared, fully enterable building: the **Atlas Hearth Guild
 
 Simple collision boxes stop Pip walking through the Guildhall's main walls and large furniture. Walking along the staircase changes Pip's floor height, allowing travel between the ground floor and upstairs. In third person, its roof hides while Pip is inside so both floors remain readable.
 
-The district homes, observatories, library, lighthouse, forge, archive, stilt houses, research pods, greenhouse, station, and other landmark structures are currently exterior set pieces; they do not contain complete walkable rooms.
+The giant signature landmarks—the mountain observatory, hollow-tree library, lighthouse, reef observatory, Emberforge, Mirage Archive, root chapel, research pods, and glasshouse—remain exterior-first scenic builds. The smaller district residence/workshop beside each landmark supplies the complete walkable interior rather than claiming that every monumental facade is a full building simulation.
 
 ### Controls
 
@@ -116,7 +131,9 @@ The district homes, observatories, library, lighthouse, forge, archive, stilt ho
 | On-screen **Walk / Run on** toggle                            | Keep running enabled for touch, mouse, or keyboard movement without holding `Shift` |
 | On-screen direction pad                                       | Move Pip on touch or with a pointer; buttons are 44 × 44 CSS pixels                 |
 | `M`                                                           | Open or close the full continent atlas outside text fields                          |
+| `T`                                                           | Open or close Living Town outside text fields                                       |
 | `P`                                                           | Open or close World Systems outside text fields                                     |
+| `E` near a named resident                                     | Talk, hear that day's line, and gain the available daily bond XP                    |
 | Select a minimap or atlas region                              | Travel to that district while the timer is not running                              |
 | Drag in third person                                          | Orbit around Pip                                                                    |
 | Wheel/pinch in third person                                   | Zoom within the configured camera limits                                            |
@@ -143,13 +160,14 @@ Cloudflare D1 stores:
 - A 365-day activity yearbook and recent session history
 - Independent `{ sessions, minutes, details }` totals for `meadow`, `alpine`, `autumn`, `coastal`, `moonlit`, `coral`, `volcanic`, `desert`, `marsh`, and `crystal`
 - Private world-system state: season, remembered weather, wildlife sightings, decorations, and the local Co-Focus preference
+- Persistent Living Town state: resources, 50 project stages, resident bonds, quests, ecology, recent session IDs, and the 48-entry chronicle
 - Hashed login sessions keyed to Google's stable subject identifier
 
-The `/api/progress` dashboard response always zero-fills all ten district records. A completed session sends its selected `biome`; older clients that omit it remain compatible and are recorded as `meadow`. The focus-session insert, overall player update, and per-district upsert are submitted together in one transactional D1 batch.
+The `/api/progress` dashboard response always zero-fills all ten district records. A completed session sends its selected `biome`; older clients that omit it remain compatible and are recorded as `meadow`. An idempotent session insert triggers atomic XP, level, streak, total, and per-biome updates. The post-session Living Town snapshot is normalized, size-bounded, and committed in the same D1 batch, so the town and yearbook cannot split during an ordinary interrupted save.
 
 ### Guests
 
-The timer, atlas, previews, first-person exploration, per-district chapters, seasons, sightings, and decorations work without signing in. Guest district totals and world-system state are saved in that browser's `localStorage`. Guest state does not sync across browsers or devices, and clearing site data removes it.
+The timer, atlas, previews, first-person exploration, per-district chapters, Living Town, seasons, sightings, and decorations work without signing in. Guest district totals and world-system state are saved in that browser's `localStorage`. Guest state does not sync across browsers or devices, and clearing site data removes it.
 
 ## Local development
 
@@ -278,10 +296,10 @@ npm run deploy              # build and deploy to Cloudflare Workers
 ## Honest current limitations
 
 - The continent is finite by design. It is not an infinite Minecraft-style voxel world, and users cannot dig, place arbitrary blocks, or permanently rearrange terrain.
-- Only the shared Atlas Hearth Guildhall is a complete furnished, enterable two-storey building. Four community shelters are open-sided walk-in destinations, but district cottages, shell homes, stilt houses, research pods, the station, lighthouse, observatory, greenhouse, tree library, forge, archive, and other structures remain exterior set pieces rather than complete interiors.
+- The shared Guildhall and ten smaller biome residence/workshops are furnished, enterable two-level spaces. Giant signature landmarks still prioritize detailed exteriors; this is not a promise that every visible window belongs to a separately simulated room.
 - Interior collision uses hand-authored axis-aligned boxes and stair-zone floor tracking, not a general physics engine. There is no jumping, crouching, door interaction, object pickup, or furniture interaction.
 - Desktop first person uses browser pointer lock after the user clicks the world. Pointer lock can be unavailable or restricted by a browser or embedding context; touch and unsupported browsers fall back to drag-to-look. Secrets are clicked in third person, not with the first-person crosshair.
-- The minimap and full atlas show authored district locations and saved progress, not Pip's live position or a turn-by-turn navigation route.
+- The minimap and full atlas show Pip's live approximate position, authored district locations, and saved progress; they do not provide a turn-by-turn route or indoor floor plan.
 - Territory lines, posts, and arrival signs are navigation cues, not invisible walls; Pip can cross between every adjoining district on foot.
 - All ten districts share one renderer and continuous terrain system. Their height rules, materials, palettes, landmark kits, atmosphere, and ecology regions differ, but they are not ten unrelated AAA game levels.
 - The visual style is procedural, low-poly storybook 3D. It is intentionally detailed at miniature scale, not photorealistic.
@@ -289,8 +307,9 @@ npm run deploy              # build and deploy to Cloudflare Workers
 - Seeds vary deterministic terrain and placements across the whole continent, but custom seeds are not separate save slots and are not currently persisted as independent worlds.
 - The twelve-chapter cap applies independently to each district's visual construction progress. Account totals continue beyond twelve sessions in a district.
 - Signed-in progress depends on D1 and correctly configured Google OAuth. Guest progress is local to one browser and is not a substitute for account sync.
+- Signed-in world snapshots are protected against duplicate session IDs and older requests arriving late. Two different active tabs or devices can still begin from the same snapshot and complete different sessions; until world-state revision merging is added, use one active focus timer per account at a time.
 - WebGL and a reasonably modern GPU/browser are required. Dense ecology, shadows, weather particles, and antialiasing are capped on smaller screens, but low-end devices may still need the **Quiet** density setting.
-- Residents and wildlife use authored ambient routines; they do not yet have branching dialogue, needs, inventories, relationships, or an economy. Transit follows four fixed routes rather than a general routing network.
+- Residents now have persistent bonds, daily conversations, authored homes, stage-based arrivals, and quest relationships. They do not yet have free-form branching dialogue, personal inventories, autonomous household economies, or a fully simulated social network. Transit follows four fixed routes rather than a general routing network.
 - Decorating is limited to safe fixed plots and six prop families. It is not freeform terrain editing, arbitrary building placement, or a town editor.
 - Co-Focus spirits are explicitly local simulated ambience. There is no real-time presence, friends list, chat, shared world, competitive multiplayer, combat, or remote player tracking.
 
