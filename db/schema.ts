@@ -1,4 +1,10 @@
-import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+} from 'drizzle-orm/sqlite-core';
 
 export const players = sqliteTable(
   'players',
@@ -25,7 +31,9 @@ export const focusSessions = sqliteTable(
   'focus_sessions',
   {
     id: text('id').primaryKey(),
-    userId: text('user_id').notNull().references(() => players.userId, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => players.userId, { onDelete: 'cascade' }),
     durationSeconds: integer('duration_seconds').notNull(),
     focusMinutes: integer('focus_minutes').notNull(),
     xpEarned: integer('xp_earned').notNull(),
@@ -36,14 +44,19 @@ export const focusSessions = sqliteTable(
   },
   (table) => [
     index('idx_focus_sessions_user_date').on(table.userId, table.dateKey),
-    index('idx_focus_sessions_user_completed').on(table.userId, table.completedAt),
+    index('idx_focus_sessions_user_completed').on(
+      table.userId,
+      table.completedAt,
+    ),
   ],
 );
 
 export const biomeProgress = sqliteTable(
   'biome_progress',
   {
-    userId: text('user_id').notNull().references(() => players.userId, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => players.userId, { onDelete: 'cascade' }),
     biome: text('biome').notNull(),
     sessions: integer('sessions').notNull().default(0),
     minutes: integer('minutes').notNull().default(0),
@@ -52,6 +65,14 @@ export const biomeProgress = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.userId, table.biome] })],
 );
+
+export const worldState = sqliteTable('world_state', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => players.userId, { onDelete: 'cascade' }),
+  stateJson: text('state_json').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
 
 export const authSessions = sqliteTable(
   'auth_sessions',

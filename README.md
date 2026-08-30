@@ -4,8 +4,9 @@ Moss & Minutes is a focus timer that grows one detailed, explorable storybook co
 
 - Live Worker: https://moss-and-minutes.ezwhallway.workers.dev
 - Source hosting: designed for a private GitHub repository
-- World: one connected, bounded continent roughly 150 metres across
+- World: one connected, bounded continent roughly 440 metres across
 - Exploration: responsive desktop and touch controls, walk/run movement, first person, and a living day/night cycle
+- Living systems: seasons, remembered weather, residents, wildlife, transit, decorating, photo mode, build replay, and optional local spirits
 - Persistence: Cloudflare D1 for signed-in accounts, browser `localStorage` for guests
 - Authentication: private Google OpenID Connect flow, once configured
 
@@ -13,7 +14,7 @@ The repository can be private while the Worker URL remains reachable on the web.
 
 ## The current experience
 
-The earlier infinite-world experiment has been replaced by a deliberately bounded continent. Ten authored districts occupy permanent positions on one continuous terrain surface, with blended terrain transitions, physical territory borders, biome-specific height rules, materials, ecology, atmosphere, and staged landmarks. Pip can walk or run between districts; selecting a district from the atlas starts the view there.
+The earlier infinite-world experiment has been replaced by a deliberately bounded continent. Ten authored districts occupy permanent positions on one continuous terrain surface, with blended terrain transitions, physical territory borders, biome-specific height rules, materials, ecology, atmosphere, and staged landmarks. The expanded terrain is roughly 440 metres across and adds 25–50 metre mountain massing, linked ridge chains, deep basins, ravines, waterways, cliffs, islands, dunes, and a volcanic caldera. Pip can walk or run between districts; selecting a district from the atlas starts the view there.
 
 The interface has been polished for narrow phones through wide desktop screens. The main layout avoids horizontal overflow, scene tools collapse at smaller breakpoints, and primary buttons, movement controls, camera controls, and timer adjustments use enlarged, touch-friendly targets. Keyboard, mouse, touch, and pointer-lock paths remain available without requiring a separate mobile build.
 
@@ -61,22 +62,34 @@ If the operating system requests reduced motion, the automatic sky movement star
 
 The continent's silhouette is reinforced by several authored mountain systems rather than terrain noise alone. Cloudstep Peaks has a multi-summit alpine chain; Cinderheart has volcanic massing around its caldera; Prismfall and Starfall gain crystal and moonlit ridges. These large forms sit on top of each district's smaller terrain rules, cliffs, terraces, waterways, vegetation, and landmark geometry.
 
+## Living world systems
+
+Press `P` to open the responsive World Systems console. The systems are intentionally bounded and deterministic so they remain smooth, saveable, and understandable rather than behaving like an unrestricted voxel editor.
+
+- **Seasons and remembered weather:** choose spring, summer, autumn, or winter. Ground color, canopy density, flowers, snow cover, puddles, ecology, and selected atmosphere respond across the continent. Completed sessions update small heat, rain, and snow memory meters, so recent weather leaves a gradual surface trace.
+- **Residents and community shelters:** eleven named simulated residents follow authored work, travel, and rest routines around the day/night cycle. Four open-sided community rooms give those routines additional readable destinations without pretending that every exterior landmark is a complete interior.
+- **Wildlife field guide:** twelve biome-specific species move through their home districts. Walking close enough records a private sighting and fills its field-guide entry.
+- **Transit:** the Mossline Railway, Lantern Manta Ferry, Cloudstep Ridge Lift, and Emberwind Sand Skiff are usable fixed routes. A route animates the trip and then changes the selected destination district without awarding a focus session.
+- **Decorating plots:** place lanterns, benches, flower boxes, birdhouses, campfires, and waystones in deterministic plots. Each district has twelve bounded slots, and placements sync with a signed-in account or stay in browser storage for a guest.
+- **Studio:** Photo Mode removes the normal scene chrome and can save the WebGL view as a full-resolution PNG. Build Replay temporarily scrubs or plays the visible construction progress without changing saved chapter progress.
+- **Co-Focus ambience:** an opt-in local simulation adds three gentle spirit figures. They are never real people, presence indicators, or networked multiplayer avatars.
+
 ## The ten authored districts
 
 All district structures in this table are detailed exterior set pieces. The shared enterable building is documented separately below.
 
-| District | Staged landmark and authored details |
-| --- | --- |
-| **Mosswick Meadow** | Framed glasshouse, translucent glazing, seed beds, five painted apiaries, kitchen-garden planters, creek bridge, turning windmill, and pocket railway |
-| **Cloudstep Peaks** | Thirty-four-slab switchback, tiered stone observatory, snow caps, rotating brass telescope, ringed hot spring, and route poles |
-| **Ambervale Wood** | Six-tier hollow-tree library, circular shelves, eighteen-step exterior spiral, canopy reading deck, branching copper crown, and pumpkin ring |
-| **Tideglass Coast** | Thirty-plank pier with piles, tapered striped lighthouse, balcony rail, glazed lantern room, rotating beacon, sailboat, and buoys |
-| **Starfall Hollow** | Constellation paths, luminous moonwell, twenty-two-stone rim, stargazer pillars, forty-two-crystal garden, rotating armillary, and glowing fungi |
-| **Pearlwake Reef** | Lagoon, glass-bottom pier, shell-rib observatory and viewing dome, living coral clusters, kelp garden, five shell homes, and rotating manta ferry |
-| **Cinderheart Caldera** | Concentric basalt terraces, molten ring and lava canals, tiered Emberforge, iron arches, rotating forge core, tool circle, and obsidian crown |
-| **Sundial Expanse** | Excavated forty-two-tile court, stepped Mirage Archive, ten alcoves, four cooling wind towers, giant working sundial, oasis, and palms |
-| **Glowfen Marsh** | Fifty-two-plank stilt boardwalk, luminous pools, giant lilies, six raised houses, root-woven chapel, reed roof, and suspended marsh lights |
-| **Prismfall Frontier** | Forty-eight-shard crystal canyon, seven modular research pods, circular refraction walk, seven-tier signal spire, orbital rings, and floating gravity orbs |
+| District                | Staged landmark and authored details                                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Mosswick Meadow**     | Framed glasshouse, translucent glazing, seed beds, five painted apiaries, kitchen-garden planters, creek bridge, turning windmill, and pocket railway      |
+| **Cloudstep Peaks**     | Thirty-four-slab switchback, tiered stone observatory, snow caps, rotating brass telescope, ringed hot spring, and route poles                             |
+| **Ambervale Wood**      | Six-tier hollow-tree library, circular shelves, eighteen-step exterior spiral, canopy reading deck, branching copper crown, and pumpkin ring               |
+| **Tideglass Coast**     | Thirty-plank pier with piles, tapered striped lighthouse, balcony rail, glazed lantern room, rotating beacon, sailboat, and buoys                          |
+| **Starfall Hollow**     | Constellation paths, luminous moonwell, twenty-two-stone rim, stargazer pillars, forty-two-crystal garden, rotating armillary, and glowing fungi           |
+| **Pearlwake Reef**      | Lagoon, glass-bottom pier, shell-rib observatory and viewing dome, living coral clusters, kelp garden, five shell homes, and rotating manta ferry          |
+| **Cinderheart Caldera** | Concentric basalt terraces, molten ring and lava canals, tiered Emberforge, iron arches, rotating forge core, tool circle, and obsidian crown              |
+| **Sundial Expanse**     | Excavated forty-two-tile court, stepped Mirage Archive, ten alcoves, four cooling wind towers, giant working sundial, oasis, and palms                     |
+| **Glowfen Marsh**       | Fifty-two-plank stilt boardwalk, luminous pools, giant lilies, six raised houses, root-woven chapel, reed roof, and suspended marsh lights                 |
+| **Prismfall Frontier**  | Forty-eight-shard crystal canyon, seven modular research pods, circular refraction walk, seven-tier signal spire, orbital rings, and floating gravity orbs |
 
 ## Atlas Hearth Guildhall and exploration
 
@@ -96,24 +109,27 @@ The district homes, observatories, library, lighthouse, forge, archive, stilt ho
 
 ### Controls
 
-| Input | Action |
-| --- | --- |
-| `W A S D` or arrow keys | Move Pip |
-| Hold `Shift` while moving | Run at the faster manual movement speed |
-| On-screen **Walk / Run on** toggle | Keep running enabled for touch, mouse, or keyboard movement without holding `Shift` |
-| On-screen direction pad | Move Pip on touch or with a pointer; buttons are 44 × 44 CSS pixels |
-| `M` | Open or close the full continent atlas outside text fields |
-| Select a minimap or atlas region | Travel to that district while the timer is not running |
-| Drag in third person | Orbit around Pip |
-| Wheel/pinch in third person | Zoom within the configured camera limits |
-| `F` or **Enter first person / Show Pip** | Toggle first- and third-person views |
-| Click the 3D world in first person on desktop | Capture the mouse with pointer lock |
-| Move the mouse while captured | Look left/right and up/down without reaching the screen edge |
-| `Escape` | Release captured mouse; press again to leave first person |
-| Drag in first person on touch or without pointer-lock support | Look left/right and up/down |
-| **Daylight / Dawn / Golden hour / Twilight / Night · auto** | Pause the automatic sky at its current phase; press again to resume |
-| Click or tap a highlighted oddity in third person | Discover one of six secrets |
-| Full-screen button | Request browser full-screen for the world panel |
+| Input                                                         | Action                                                                              |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `W A S D` or arrow keys                                       | Move Pip                                                                            |
+| Hold `Shift` while moving                                     | Run at the faster manual movement speed                                             |
+| On-screen **Walk / Run on** toggle                            | Keep running enabled for touch, mouse, or keyboard movement without holding `Shift` |
+| On-screen direction pad                                       | Move Pip on touch or with a pointer; buttons are 44 × 44 CSS pixels                 |
+| `M`                                                           | Open or close the full continent atlas outside text fields                          |
+| `P`                                                           | Open or close World Systems outside text fields                                     |
+| Select a minimap or atlas region                              | Travel to that district while the timer is not running                              |
+| Drag in third person                                          | Orbit around Pip                                                                    |
+| Wheel/pinch in third person                                   | Zoom within the configured camera limits                                            |
+| `F` or **Enter first person / Show Pip**                      | Toggle first- and third-person views                                                |
+| Click the 3D world in first person on desktop                 | Capture the mouse with pointer lock                                                 |
+| Move the mouse while captured                                 | Look left/right and up/down without reaching the screen edge                        |
+| `Escape`                                                      | Release captured mouse; press again to leave first person                           |
+| Drag in first person on touch or without pointer-lock support | Look left/right and up/down                                                         |
+| **Daylight / Dawn / Golden hour / Twilight / Night · auto**   | Pause the automatic sky at its current phase; press again to resume                 |
+| Click or tap a highlighted oddity in third person             | Discover one of six secrets                                                         |
+| **Photo Mode → Save PNG**                                     | Hide normal scene controls and download the current view                            |
+| **Build Replay**                                              | Scrub, play, pause, or release a temporary visualization of saved construction      |
+| Full-screen button                                            | Request browser full-screen for the world panel                                     |
 
 First person places the camera at Pip's eye height and displays a crosshair. Desktop browsers use pointer lock after a click; touch and browsers without pointer-lock support keep drag-to-look as a fallback. On phones and tablets, use the direction pad, run toggle, drag-to-look, camera button, atlas button, and full-screen control. On desktop, the same on-screen controls remain available alongside keyboard movement, hold-`Shift` running, mouse orbit, wheel zoom, and pointer-lock look. Running affects manual exploration only; Pip's automatic walk toward the next build target keeps its normal pace.
 
@@ -126,13 +142,14 @@ Cloudflare D1 stores:
 - Total sessions, minutes, details, XP, level, current streak, longest streak, and discoveries
 - A 365-day activity yearbook and recent session history
 - Independent `{ sessions, minutes, details }` totals for `meadow`, `alpine`, `autumn`, `coastal`, `moonlit`, `coral`, `volcanic`, `desert`, `marsh`, and `crystal`
+- Private world-system state: season, remembered weather, wildlife sightings, decorations, and the local Co-Focus preference
 - Hashed login sessions keyed to Google's stable subject identifier
 
 The `/api/progress` dashboard response always zero-fills all ten district records. A completed session sends its selected `biome`; older clients that omit it remain compatible and are recorded as `meadow`. The focus-session insert, overall player update, and per-district upsert are submitted together in one transactional D1 batch.
 
 ### Guests
 
-The timer, atlas, previews, first-person exploration, and per-district chapters work without signing in. Guest district totals are saved in that browser's `localStorage`. Guest state does not sync across browsers or devices, and clearing site data removes it.
+The timer, atlas, previews, first-person exploration, per-district chapters, seasons, sightings, and decorations work without signing in. Guest district totals and world-system state are saved in that browser's `localStorage`. Guest state does not sync across browsers or devices, and clearing site data removes it.
 
 ## Local development
 
@@ -171,6 +188,7 @@ The configured database is bound as `DB` in `wrangler.jsonc`. The tables are:
 - `players`: account-wide progression and streak state
 - `focus_sessions`: immutable completed-session records
 - `biome_progress`: per-user biome totals, with composite primary key `(user_id, biome)`
+- `world_state`: normalized private JSON for persistent living-world systems
 - `oauth_flows`: short-lived OAuth state, PKCE verifier, nonce, return path, and expiry
 - `auth_sessions`: SHA-256 hashes of random login cookies plus account identity and expiry
 
@@ -189,7 +207,7 @@ npm run db:generate
 
 The progress endpoint also has additive `CREATE TABLE IF NOT EXISTS` guards so a missing application table can be initialized safely at runtime. Committed Drizzle migrations remain the canonical deployment path.
 
-Migration `0002_sturdy_daredevil.sql` adds the current `biome_progress` table without replacing existing player or session data.
+Migration `0002_sturdy_daredevil.sql` adds the current `biome_progress` table without replacing existing player or session data. Migration `0003_mature_pyro.sql` adds private per-user `world_state` storage.
 
 ## Google OAuth setup
 
@@ -257,33 +275,23 @@ npm run db:migrate:remote   # apply migrations to the configured remote D1
 npm run deploy              # build and deploy to Cloudflare Workers
 ```
 
-## Next creative systems (planned ideas, not implemented)
-
-The following are roadmap directions, not features in the current live release:
-
-- **Seasons and accumulating weather:** snow depth, puddles, leaf fall, shoreline changes, and district ecology that remembers recent weather instead of only changing the current atmosphere.
-- **NPC routines and more interiors:** named residents with home/work/leisure schedules, conversations, and additional genuinely walkable rooms beyond the shared Guildhall.
-- **Wildlife and a field guide:** biome-specific insects, birds, fish, and small animals whose sightings fill a collectible illustrated journal.
-- **Transit between districts:** a pocket railway, manta ferry, lifts, and other routes that become usable travel systems rather than exterior animation alone.
-- **Decorating plots:** bounded, safe-to-save garden or town plots for placing earned props without turning the whole continent into an unrestricted voxel editor.
-- **Photo mode and build replay:** framing tools, time-of-day controls for snapshots, and a replay of one chapter or the continent's construction history.
-- **Optional co-focus ghosts:** privacy-conscious, opt-in silhouettes showing friends focusing or exploring without adding collision, chat pressure, or competitive multiplayer.
-
 ## Honest current limitations
 
 - The continent is finite by design. It is not an infinite Minecraft-style voxel world, and users cannot dig, place arbitrary blocks, or permanently rearrange terrain.
-- Only the shared Atlas Hearth Guildhall is currently enterable and two storeys tall. District cottages, shell homes, stilt houses, research pods, the station, lighthouse, observatory, greenhouse, tree library, forge, archive, and other structures are exterior set pieces rather than complete interiors.
+- Only the shared Atlas Hearth Guildhall is a complete furnished, enterable two-storey building. Four community shelters are open-sided walk-in destinations, but district cottages, shell homes, stilt houses, research pods, the station, lighthouse, observatory, greenhouse, tree library, forge, archive, and other structures remain exterior set pieces rather than complete interiors.
 - Interior collision uses hand-authored axis-aligned boxes and stair-zone floor tracking, not a general physics engine. There is no jumping, crouching, door interaction, object pickup, or furniture interaction.
 - Desktop first person uses browser pointer lock after the user clicks the world. Pointer lock can be unavailable or restricted by a browser or embedding context; touch and unsupported browsers fall back to drag-to-look. Secrets are clicked in third person, not with the first-person crosshair.
 - The minimap and full atlas show authored district locations and saved progress, not Pip's live position or a turn-by-turn navigation route.
 - Territory lines, posts, and arrival signs are navigation cues, not invisible walls; Pip can cross between every adjoining district on foot.
 - All ten districts share one renderer and continuous terrain system. Their height rules, materials, palettes, landmark kits, atmosphere, and ecology regions differ, but they are not ten unrelated AAA game levels.
 - The visual style is procedural, low-poly storybook 3D. It is intentionally detailed at miniature scale, not photorealistic.
-- The automatic day/night cycle changes scene lighting and ambience, but it does not yet simulate seasons, persistent snow or puddles, tides, crop growth, or accumulated weather history.
+- Seasons and recent-weather memory affect color, foliage, snow patches, and puddles, but this is a lightweight visual state rather than fluid simulation, changing shorelines, agricultural ecology, or a meteorological model.
 - Seeds vary deterministic terrain and placements across the whole continent, but custom seeds are not separate save slots and are not currently persisted as independent worlds.
 - The twelve-chapter cap applies independently to each district's visual construction progress. Account totals continue beyond twelve sessions in a district.
 - Signed-in progress depends on D1 and correctly configured Google OAuth. Guest progress is local to one browser and is not a substitute for account sync.
 - WebGL and a reasonably modern GPU/browser are required. Dense ecology, shadows, weather particles, and antialiasing are capped on smaller screens, but low-end devices may still need the **Quiet** density setting.
-- There are no NPC schedules, dialogue systems, wildlife field guide, usable transit network, decorating plots, photo/replay mode, multiplayer, combat, economy simulation, or freeform town editor yet.
+- Residents and wildlife use authored ambient routines; they do not yet have branching dialogue, needs, inventories, relationships, or an economy. Transit follows four fixed routes rather than a general routing network.
+- Decorating is limited to safe fixed plots and six prop families. It is not freeform terrain editing, arbitrary building placement, or a town editor.
+- Co-Focus spirits are explicitly local simulated ambience. There is no real-time presence, friends list, chat, shared world, competitive multiplayer, combat, or remote player tracking.
 
 These boundaries are intentional for the current version: they keep every visible construction component deterministic, smooth, inspectable, and deployable as a normal website while leaving clear room for additional interiors and deeper world simulation later.
