@@ -25,6 +25,8 @@ import {
   type WeatherMemory,
 } from './world-systems';
 
+export type PipActivity = 'building' | 'idle' | 'traveling' | 'walking-to-site';
+
 type InfiniteWorldProps = {
   activeTransit: TransitId | null;
   builtCount: number;
@@ -37,6 +39,7 @@ type InfiniteWorldProps = {
   onSecret: (secretId: string) => void;
   onWildlifeSighting: (id: string) => void;
   onNearbyResidentChange?: (residentId: string | null) => void;
+  onPipActivityChange?: (activity: PipActivity) => void;
   onPlayerLocationChange?: (payload: {
     biome: BiomeId;
     location: string;
@@ -100,14 +103,22 @@ type BuildPiece = {
   revealAt: number;
 };
 
+type BuildTarget = {
+  effectPosition: THREE.Vector3;
+  key: string;
+  movePosition: THREE.Vector3;
+};
+
 type PipRig = {
   armLeft: THREE.Group;
   armRight: THREE.Group;
+  carryBlock: THREE.Mesh;
   eyeLeft: THREE.Mesh;
   eyeRight: THREE.Mesh;
   legLeft: THREE.Group;
   legRight: THREE.Group;
   root: THREE.Group;
+  toolTip: THREE.Object3D;
 };
 
 type BoxCollider = {
@@ -399,6 +410,7 @@ export function InfiniteWorld({
   foundSecrets,
   onSecret,
   onNearbyResidentChange,
+  onPipActivityChange,
   onPlayerLocationChange,
   onTransitComplete,
   onWildlifeSighting,
@@ -425,6 +437,7 @@ export function InfiniteWorld({
   const completedRef = useRef(completed);
   const onSecretRef = useRef(onSecret);
   const onNearbyResidentChangeRef = useRef(onNearbyResidentChange);
+  const onPipActivityChangeRef = useRef(onPipActivityChange);
   const onPlayerLocationChangeRef = useRef(onPlayerLocationChange);
   const onTransitCompleteRef = useRef(onTransitComplete);
   const onWildlifeSightingRef = useRef(onWildlifeSighting);
@@ -480,6 +493,9 @@ export function InfiniteWorld({
     onNearbyResidentChangeRef.current = onNearbyResidentChange;
   }, [onNearbyResidentChange]);
   useEffect(() => {
+    onPipActivityChangeRef.current = onPipActivityChange;
+  }, [onPipActivityChange]);
+  useEffect(() => {
     onPlayerLocationChangeRef.current = onPlayerLocationChange;
   }, [onPlayerLocationChange]);
   useEffect(() => {
@@ -510,6 +526,7 @@ export function InfiniteWorld({
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
+    const worldElement: HTMLDivElement = mount;
 
     const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     const coarsePointerQuery = window.matchMedia('(pointer: coarse)');
@@ -5619,11 +5636,29 @@ export function InfiniteWorld({
         [0, -0.63, 0],
       );
       armRight.add(trowel, blade);
+      const carryBlock = mesh(
+        new THREE.BoxGeometry(0.16, 0.11, 0.19),
+        materialKits[config.biome].rock,
+        [0, -0.43, 0.11],
+        false,
+      );
+      carryBlock.visible = false;
+      armLeft.add(carryBlock);
       root.scale.setScalar(1.08);
       root.traverse((child) => {
         if (child instanceof THREE.Mesh) child.castShadow = true;
       });
-      return { armLeft, armRight, eyeLeft, eyeRight, legLeft, legRight, root };
+      return {
+        armLeft,
+        armRight,
+        carryBlock,
+        eyeLeft,
+        eyeRight,
+        legLeft,
+        legRight,
+        root,
+        toolTip: blade,
+      };
     }
 
     const pip = createPip();
@@ -5631,6 +5666,27 @@ export function InfiniteWorld({
     const spawnZ = selectedDistrict.z + 5.6;
     pip.root.position.set(spawnX, landmarkGround(spawnX, spawnZ), spawnZ);
     scene.add(pip.root);
+
+    // One pooled draw call makes Pip's work legible without adding a new
+    // particle system or allocating objects while the timer is running.
+    const workChipCount = mobile ? 4 : 7;
+    const workChipMaterial = new THREE.MeshStandardMaterial({
+      color: PALETTES[config.biome].bloom[0],
+      emissive: PALETTES[config.biome].bloom[0],
+      emissiveIntensity: 0.24,
+      roughness: 0.78,
+    });
+    const workChips = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.22, 0.14, 0.25),
+      workChipMaterial,
+      workChipCount,
+    );
+    workChips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    workChips.castShadow = false;
+    workChips.receiveShadow = false;
+    workChips.frustumCulled = false;
+    workChips.visible = false;
+    scene.add(workChips);
 
     const cloudMaterial = new THREE.MeshStandardMaterial({
       color: '#f3f0df',
@@ -6961,6 +7017,8 @@ export function InfiniteWorld({
     const cameraRight = new THREE.Vector3();
     const cameraDelta = new THREE.Vector3();
     const lastPipPosition = pip.root.position.clone();
+    const workEffectPosition = new THREE.Vector3();
+    const workToolPosition = new THREE.Vector3();
     let houseFloor: 0 | 1 = 0;
     let districtHouseFloor: 0 | 1 = 0;
     let insideHeroHouse = false;
@@ -6970,6 +7028,8 @@ export function InfiniteWorld({
     let lastLocationCallbackAt = 0;
     let previousViewMode = viewModeRef.current;
     let elapsed = 0;
+    let workBlend = 0;
+    let previousWorkTargetKey = '';
     const targetFrameDuration = 1000 / (mobile ? 24 : 30);
     let lastFrameAt = performance.now() - targetFrameDuration;
     let frame = 0;
@@ -7473,39 +7533,83 @@ export function InfiniteWorld({
     }
 
     let cachedBuildTargetSignature = '';
-    let cachedBuildTarget: THREE.Vector3 | null = null;
-    function nextBuildTarget(buildProgress: number) {
+    let cachedBuildTargetUntil = 0;
+    let cachedBuildTarget: BuildTarget | null = null;
+    const mutableBuildTarget: BuildTarget = {
+      effectPosition: new THREE.Vector3(),
+      key: '',
+      movePosition: new THREE.Vector3(),
+    };
+    function nextBuildTarget(buildProgress: number, now: number) {
       const signature = `${config.biome}:${Math.round(buildProgress * 1000)}`;
       if (signature === cachedBuildTargetSignature) return cachedBuildTarget;
-      let target: THREE.Vector3 | null = null;
+      // Fast previews advance through reveal thresholds every second. Give Pip
+      // enough time to reach a site and visibly work before choosing another.
+      if (cachedBuildTarget && now < cachedBuildTargetUntil)
+        return cachedBuildTarget;
+      let targetPiece: BuildPiece | null = null;
+      let targetTree: EcoDatum | null = null;
       let best = Number.POSITIVE_INFINITY;
       for (const piece of buildPieces) {
         if (piece.biome && piece.biome !== config.biome) continue;
         const pieceProgress = piece.biome
           ? progressForBiome(piece.biome)
           : effectiveGlobalProgress();
-        const distance =
+        const revealDistance =
           piece.revealAt >= pieceProgress - 0.035
             ? piece.revealAt - pieceProgress
             : 1 + pieceProgress - piece.revealAt;
-        if (distance < best) {
-          best = distance;
-          target = piece.focus;
+        const travelDistance = Math.hypot(
+          piece.focus.x - pip.root.position.x,
+          piece.focus.z - pip.root.position.z,
+        );
+        const score = revealDistance + Math.min(0.22, travelDistance * 0.006);
+        if (score < best) {
+          best = score;
+          targetPiece = piece;
+          targetTree = null;
         }
       }
       for (const datum of activeTrees) {
         if (datum.biome !== config.biome) continue;
-        const distance =
+        const revealDistance =
           datum.revealAt >= buildProgress - 0.025
             ? datum.revealAt - buildProgress
             : 1 + buildProgress - datum.revealAt;
-        if (distance < best) {
-          best = distance;
-          target = new THREE.Vector3(datum.x, datum.y, datum.z);
+        const travelDistance = Math.hypot(
+          datum.x - pip.root.position.x,
+          datum.z - pip.root.position.z,
+        );
+        const score = revealDistance + Math.min(0.22, travelDistance * 0.006);
+        if (score < best) {
+          best = score;
+          targetPiece = null;
+          targetTree = datum;
         }
       }
       cachedBuildTargetSignature = signature;
-      cachedBuildTarget = target;
+      cachedBuildTargetUntil = now + 18_000;
+      if (targetPiece) {
+        mutableBuildTarget.movePosition.copy(targetPiece.focus);
+        mutableBuildTarget.effectPosition.copy(targetPiece.basePosition);
+        mutableBuildTarget.key = `piece-${targetPiece.object.id}`;
+        cachedBuildTarget = mutableBuildTarget;
+      } else if (targetTree) {
+        mutableBuildTarget.movePosition.set(
+          targetTree.x,
+          targetTree.y,
+          targetTree.z,
+        );
+        mutableBuildTarget.effectPosition.set(
+          targetTree.x,
+          targetTree.y + 0.1,
+          targetTree.z,
+        );
+        mutableBuildTarget.key = `tree-${targetTree.id}`;
+        cachedBuildTarget = mutableBuildTarget;
+      } else {
+        cachedBuildTarget = null;
+      }
       return cachedBuildTarget;
     }
 
@@ -7610,6 +7714,7 @@ export function InfiniteWorld({
       if (ecologyDirty && chunkQueue.length === 0) {
         rebuildEcology();
         cachedBuildTargetSignature = '';
+        cachedBuildTargetUntil = 0;
         instanceTransitionFrames = 0;
       }
       if (
@@ -7679,6 +7784,7 @@ export function InfiniteWorld({
 
       const hasManualInput =
         inputs.up || inputs.down || inputs.left || inputs.right;
+      let automaticBuildTarget: BuildTarget | null = null;
       desired.set(0, 0, 0);
       if (hasManualInput) {
         camera.getWorldDirection(cameraForward);
@@ -7690,11 +7796,13 @@ export function InfiniteWorld({
         if (inputs.right) desired.add(cameraRight);
         if (inputs.left) desired.sub(cameraRight);
       } else if (runningRef.current && now > manualUntil) {
-        const target = nextBuildTarget(buildProgress);
-        if (target) {
-          desired.copy(target).sub(pip.root.position);
+        automaticBuildTarget = nextBuildTarget(buildProgress, now);
+        if (automaticBuildTarget) {
+          desired
+            .copy(automaticBuildTarget.movePosition)
+            .sub(pip.root.position);
           desired.y = 0;
-          if (desired.length() < 0.55) desired.set(0, 0, 0);
+          if (desired.length() < 0.95) desired.set(0, 0, 0);
         }
       }
       const sprinting = hasManualInput && (runModeRef.current || shiftRunning);
@@ -7838,18 +7946,125 @@ export function InfiniteWorld({
       const transitMoving = updateTransit(now);
       updateBiomeDetailVisibility();
       const speed = transitMoving ? 4.8 : Math.hypot(velocity.x, velocity.z);
+      const targetDistance = automaticBuildTarget
+        ? Math.hypot(
+            automaticBuildTarget.movePosition.x - pip.root.position.x,
+            automaticBuildTarget.movePosition.z - pip.root.position.z,
+          )
+        : Number.POSITIVE_INFINITY;
+      const isWorking = Boolean(
+        automaticBuildTarget &&
+        runningRef.current &&
+        !hasManualInput &&
+        now > manualUntil &&
+        !transitMoving &&
+        (targetDistance < 1.18 || (targetDistance < 3 && speed < 0.35)),
+      );
+      const pipActivity = transitMoving
+        ? 'traveling'
+        : isWorking
+          ? 'building'
+          : runningRef.current && automaticBuildTarget
+            ? 'walking-to-site'
+            : runningRef.current
+              ? 'building'
+              : 'idle';
+      if (worldElement.dataset.pipActivity !== pipActivity) {
+        worldElement.dataset.pipActivity = pipActivity;
+        onPipActivityChangeRef.current?.(pipActivity);
+      }
+      const buildTargetKey = automaticBuildTarget?.key ?? '';
+      if (worldElement.dataset.buildTarget !== buildTargetKey)
+        worldElement.dataset.buildTarget = buildTargetKey;
+      if (automaticBuildTarget?.key !== previousWorkTargetKey) {
+        previousWorkTargetKey = automaticBuildTarget?.key ?? '';
+        workBlend = 0;
+      }
+      workBlend = reduceMotion
+        ? Number(isWorking)
+        : THREE.MathUtils.damp(workBlend, isWorking ? 1 : 0, 8.5, delta);
       if (!transitMoving && speed > 0.05) {
         const targetYaw = Math.atan2(velocity.x, velocity.z);
         let difference = targetYaw - pip.root.rotation.y;
         difference = Math.atan2(Math.sin(difference), Math.cos(difference));
         pip.root.rotation.y += difference * (1 - Math.exp(-delta * 10));
+      } else if (automaticBuildTarget && workBlend > 0.04) {
+        const targetYaw = Math.atan2(
+          automaticBuildTarget.effectPosition.x - pip.root.position.x,
+          automaticBuildTarget.effectPosition.z - pip.root.position.z,
+        );
+        let difference = targetYaw - pip.root.rotation.y;
+        difference = Math.atan2(Math.sin(difference), Math.cos(difference));
+        pip.root.rotation.y += difference * (1 - Math.exp(-delta * 8));
       }
       const stride =
         Math.sin(elapsed * (5.5 + speed * 2.4)) * Math.min(0.75, speed * 0.3);
       pip.legLeft.rotation.x = stride;
       pip.legRight.rotation.x = -stride;
-      pip.armLeft.rotation.x = -stride * 0.7;
-      pip.armRight.rotation.x = stride * 0.7 - 0.18;
+      const toolStroke = reduceMotion
+        ? 0.45
+        : 0.5 + Math.sin(elapsed * 9.2) * 0.5;
+      pip.armLeft.rotation.x = THREE.MathUtils.lerp(
+        -stride * 0.7,
+        -0.92,
+        workBlend,
+      );
+      pip.armRight.rotation.x = THREE.MathUtils.lerp(
+        stride * 0.7 - 0.18,
+        -0.58 - toolStroke * 0.78,
+        workBlend,
+      );
+      pip.armLeft.rotation.z = THREE.MathUtils.damp(
+        pip.armLeft.rotation.z,
+        workBlend * -0.14,
+        10,
+        delta,
+      );
+      pip.armRight.rotation.z = THREE.MathUtils.damp(
+        pip.armRight.rotation.z,
+        workBlend * 0.12,
+        10,
+        delta,
+      );
+      pip.carryBlock.visible = workBlend > 0.05;
+      pip.carryBlock.scale.setScalar(Math.max(0.001, workBlend));
+
+      const showWorkChips = Boolean(
+        automaticBuildTarget && workBlend > 0.05 && !reduceMotion,
+      );
+      workChips.visible = showWorkChips;
+      if (showWorkChips && automaticBuildTarget) {
+        pip.toolTip.getWorldPosition(workToolPosition);
+        workEffectPosition.copy(automaticBuildTarget.effectPosition);
+        workEffectPosition.y = Math.max(
+          workEffectPosition.y + 0.12,
+          heightAt(workEffectPosition.x, workEffectPosition.z) + 0.12,
+        );
+        for (let index = 0; index < workChipCount; index += 1) {
+          let phase = (elapsed * 0.82 + index / workChipCount) % 1;
+          if (viewModeRef.current === 'first') phase = 0.32 + phase * 0.68;
+          matrixPosition.lerpVectors(
+            workToolPosition,
+            workEffectPosition,
+            phase,
+          );
+          const arc = Math.sin(phase * Math.PI);
+          matrixPosition.y += arc * (0.42 + (index % 3) * 0.08);
+          matrixPosition.x +=
+            Math.sin(index * 2.13 + elapsed * 2.1) * arc * 0.07;
+          matrixPosition.z +=
+            Math.cos(index * 1.73 + elapsed * 1.8) * arc * 0.07;
+          matrixQuaternion.setFromAxisAngle(
+            yAxis,
+            elapsed * 3.2 + index * 0.84,
+          );
+          const settle = phase > 0.88 ? Math.max(0.05, (1 - phase) / 0.12) : 1;
+          matrixScale.setScalar((0.55 + arc * 0.45) * settle * workBlend);
+          matrix.compose(matrixPosition, matrixQuaternion, matrixScale);
+          workChips.setMatrixAt(index, matrix);
+        }
+        workChips.instanceMatrix.needsUpdate = true;
+      }
       pip.root.position.y += reduceMotion
         ? 0
         : Math.abs(Math.sin(elapsed * 8)) * Math.min(0.025, speed * 0.009);
@@ -8154,7 +8369,12 @@ export function InfiniteWorld({
                 : 'Return to third-person view'
             }
           >
-            {viewMode === 'third' ? 'Enter first person' : 'Show Pip'}
+            <span className="sm:hidden">
+              {viewMode === 'third' ? 'First person' : 'Show Pip'}
+            </span>
+            <span className="hidden sm:inline">
+              {viewMode === 'third' ? 'Enter first person' : 'Show Pip'}
+            </span>
           </button>
           <button
             type="button"
@@ -8181,11 +8401,20 @@ export function InfiniteWorld({
                   : 'Resume Day & Night'
             }
           >
-            {motionReduced
-              ? '◐ Static sky'
-              : dayCycleAuto
-                ? `◐ ${dayPhaseLabel} · auto`
-                : `◐ ${dayPhaseLabel} · paused`}
+            <span className="sm:hidden">
+              {motionReduced
+                ? '◐ Static'
+                : dayCycleAuto
+                  ? '◐ Auto sky'
+                  : '◐ Paused'}
+            </span>
+            <span className="hidden sm:inline">
+              {motionReduced
+                ? '◐ Static sky'
+                : dayCycleAuto
+                  ? `◐ ${dayPhaseLabel} · auto`
+                  : `◐ ${dayPhaseLabel} · paused`}
+            </span>
           </button>
           {viewMode === 'first' && (
             <span
@@ -8267,15 +8496,6 @@ export function InfiniteWorld({
               →
             </button>
           </fieldset>
-          <div className="pointer-events-none absolute bottom-[122px] left-4 z-20 hidden rounded-full border border-white/30 bg-[#263426]/60 px-3 py-1.5 text-[9px] font-semibold text-white/75 backdrop-blur sm:block">
-            {viewMode === 'first'
-              ? mouseCaptured
-                ? 'Mouse captured · Esc releases · WASD moves · Shift runs'
-                : mouseLookFallback
-                  ? 'Drag to look · WASD moves · Shift runs · F changes camera'
-                  : 'Click world for mouse look · drag on touch · Shift runs'
-              : `WASD to explore · Shift to run · ~${Math.round(MAP_HALF_EXTENT * 2)}m continent · F first person`}
-          </div>
         </div>
       )}
     </div>
