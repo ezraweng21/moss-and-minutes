@@ -2363,13 +2363,13 @@ export default function FocusApp({
       <h1 className="sr-only">
         Moss &amp; Minutes Focus Timer &amp; Evolving World
       </h1>
-      <header className="mx-auto flex w-full max-w-[1600px] items-center justify-between px-5 py-4 sm:px-8">
+      <header className="mx-auto flex w-full max-w-[1600px] items-center justify-between border-b border-border/65 px-3 py-3 sm:px-5 sm:py-4">
         <a
           href="#timer"
           aria-label="Moss & Minutes — jump to the timer"
           className="flex items-center gap-2 font-semibold tracking-[-0.035em]"
         >
-          <span className="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground shadow-sm">
+          <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm">
             <Sprout className="size-4" aria-hidden="true" />
           </span>
           <span className="hidden min-[390px]:inline">Moss &amp; Minutes</span>
@@ -2378,9 +2378,9 @@ export default function FocusApp({
           {initialUser ? (
             <a
               href="#journey"
-              className="flex min-h-11 min-w-0 items-center gap-2 rounded-full border border-border bg-card py-1.5 pl-1.5 pr-3 shadow-sm transition-colors hover:bg-muted"
+              className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg border border-border bg-card py-1.5 pl-1.5 pr-3 shadow-sm transition-colors hover:bg-muted"
             >
-              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-[11px] font-bold uppercase text-primary-foreground">
+              <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary text-[11px] font-bold uppercase text-primary-foreground">
                 {initialUser.email.slice(0, 1)}
               </span>
               <span className="hidden min-w-0 text-left sm:block">
@@ -2398,7 +2398,7 @@ export default function FocusApp({
             <a
               href={signInPath}
               target="_top"
-              className="flex min-h-11 items-center gap-2 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+              className="flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
             >
               <span
                 className="grid size-5 place-items-center rounded-full bg-white font-bold text-[#4285f4]"
@@ -2410,8 +2410,8 @@ export default function FocusApp({
               <span className="sm:hidden">Sign in</span>
             </a>
           ) : (
-            <span
-              className="flex size-11 items-center justify-center gap-2 rounded-full border border-border bg-card text-[10px] font-semibold text-muted-foreground sm:h-11 sm:w-auto sm:px-3"
+            <output
+              className="flex size-11 items-center justify-center gap-2 rounded-lg border border-border bg-card text-[10px] font-semibold text-muted-foreground sm:h-11 sm:w-auto sm:px-3"
               aria-label="Google sign-in setup pending"
               title="Add the Google OAuth client ID and secret to activate sign-in"
             >
@@ -2422,12 +2422,12 @@ export default function FocusApp({
                 G
               </span>{' '}
               <span className="hidden sm:inline">Google setup pending</span>
-            </span>
+            </output>
           )}
           <button
             type="button"
             onClick={() => setSoundOn((value) => !value)}
-            className="grid size-11 place-items-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="grid size-11 place-items-center rounded-lg border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             aria-label={
               soundOn
                 ? 'Turn completion sounds off'
@@ -2447,7 +2447,7 @@ export default function FocusApp({
             <a
               href={signOutPath}
               target="_top"
-              className="hidden size-11 place-items-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:grid"
+              className="hidden size-11 place-items-center rounded-lg border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:grid"
               aria-label="Sign out"
               title="Sign out"
             >
@@ -2486,9 +2486,9 @@ export default function FocusApp({
 
       <section
         id="timer"
-        className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] scroll-mt-4 gap-4 px-3 pb-4 sm:px-5 lg:grid-cols-[326px_minmax(0,1fr)]"
+        className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] scroll-mt-4 gap-3 px-3 pb-4 pt-3 sm:px-5 lg:grid-cols-[326px_minmax(0,1fr)] lg:gap-4"
       >
-        <aside className="order-2 flex min-w-0 flex-col rounded-[30px] border border-border bg-card p-5 shadow-[0_24px_70px_rgba(45,55,36,0.08)] lg:order-1 lg:min-h-[calc(100dvh-96px)] lg:p-6">
+        <aside className="order-1 flex min-w-0 flex-col rounded-[16px] border border-border bg-card/96 p-4 shadow-[0_14px_36px_rgba(45,55,36,0.07)] sm:p-5 lg:min-h-[calc(100dvh-108px)]">
           <div className="flex items-center justify-between">
             <p className="text-[11px] font-bold uppercase tracking-[0.19em] text-muted-foreground">
               Build session
@@ -2508,7 +2508,7 @@ export default function FocusApp({
             <a
               href="#journey"
               aria-label={`View level ${progressDashboard.profile.level} progress and yearbook`}
-              className="mt-4 block rounded-2xl border border-border bg-muted/55 p-3 transition hover:bg-muted"
+              className="mt-4 block rounded-lg border border-border bg-muted/55 p-3 transition-colors hover:bg-muted"
             >
               <div className="flex items-center justify-between text-[11px] font-semibold">
                 <span className="flex items-center gap-1.5">
@@ -2538,10 +2538,10 @@ export default function FocusApp({
               onClick={() => setBiomePickerOpen((open) => !open)}
               aria-expanded={biomePickerOpen}
               aria-controls="session-biome-picker"
-              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-2xl border border-border bg-muted/45 px-3 py-2 text-left transition-colors hover:bg-muted"
+              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-muted/45 px-3 py-2 text-left transition-colors hover:bg-muted"
             >
               <span
-                className="grid size-8 shrink-0 place-items-center rounded-xl bg-background text-base shadow-sm"
+                className="grid size-8 shrink-0 place-items-center rounded-md bg-background text-base shadow-sm"
                 aria-hidden="true"
               >
                 {activeBiome.icon}
@@ -2564,7 +2564,7 @@ export default function FocusApp({
             {biomePickerOpen && (
               <fieldset
                 id="session-biome-picker"
-                className="mt-2 rounded-2xl border border-border bg-muted/25 p-3"
+                className="mt-2 rounded-lg border border-border bg-muted/25 p-3"
                 disabled={sessionLocked}
               >
                 <legend className="sr-only">
@@ -2603,7 +2603,7 @@ export default function FocusApp({
                     );
                   })}
                 </div>
-                <div className="mt-2 rounded-xl bg-background p-3">
+                <div className="mt-2 rounded-md bg-background p-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="truncate text-xs font-bold">
@@ -2645,7 +2645,7 @@ export default function FocusApp({
               onClick={() => setFocusIntentionOpen((open) => !open)}
               aria-expanded={focusIntentionOpen}
               aria-controls="session-focus-intention"
-              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-2xl border border-border bg-background px-3 py-2 text-left transition-colors hover:bg-muted"
+              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2 text-left transition-colors hover:bg-muted"
             >
               <span className="min-w-0 flex-1">
                 <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
@@ -2663,7 +2663,7 @@ export default function FocusApp({
             {focusIntentionOpen && (
               <div
                 id="session-focus-intention"
-                className="mt-2 rounded-2xl border border-border bg-muted/25 p-3"
+                className="mt-2 rounded-lg border border-border bg-muted/25 p-3"
               >
                 <label
                   htmlFor="focus-task"
@@ -2688,7 +2688,7 @@ export default function FocusApp({
                     Boolean(activeTransit)
                   }
                   placeholder="Example: Draft the opening scene…"
-                  className="mt-2 h-11 rounded-xl bg-background text-base sm:text-sm"
+                  className="mt-2 h-11 rounded-md bg-background text-base sm:text-sm"
                 />
                 <p className="mt-1.5 text-[10px] leading-4 text-muted-foreground">
                   Pip adds this intention to the town chronicle when the timer
@@ -2737,7 +2737,7 @@ export default function FocusApp({
                 type="button"
                 disabled={sessionLocked}
                 onClick={() => chooseDuration(minutes)}
-                className={`min-h-11 rounded-xl border px-2 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${!tourMode && duration === minutes * 60 ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted disabled:hover:bg-background'}`}
+                className={`min-h-11 rounded-md border px-2 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${!tourMode && duration === minutes * 60 ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted disabled:hover:bg-background'}`}
               >
                 {minutes}m
               </button>
@@ -2771,7 +2771,7 @@ export default function FocusApp({
               }}
               disabled={sessionSaveInFlight || Boolean(activeTransit)}
               size="lg"
-              className="h-12 rounded-2xl text-base shadow-[0_10px_28px_rgba(55,88,55,0.2)]"
+              className="h-12 rounded-lg text-base shadow-[0_8px_20px_rgba(55,88,55,0.18)]"
             >
               {sessionSaveInFlight ? (
                 <Timer
@@ -2811,7 +2811,7 @@ export default function FocusApp({
               }
               variant="outline"
               size="icon-lg"
-              className="size-12 rounded-2xl"
+              className="size-12 rounded-lg"
               aria-label={
                 sessionSaveInFlight
                   ? 'Wait for the session to finish saving'
@@ -2844,7 +2844,7 @@ export default function FocusApp({
               onClick={() => setSessionToolsOpen((open) => !open)}
               aria-expanded={sessionToolsOpen}
               aria-controls="more-session-tools"
-              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-2xl border border-border bg-background px-3 py-2 text-left transition-colors hover:bg-muted"
+              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2 text-left transition-colors hover:bg-muted"
             >
               <Settings2
                 className="size-4 shrink-0 text-primary"
@@ -2867,9 +2867,9 @@ export default function FocusApp({
             {sessionToolsOpen && (
               <div
                 id="more-session-tools"
-                className="mt-2 space-y-2 rounded-2xl border border-border bg-muted/25 p-3"
+                className="mt-2 space-y-2 rounded-lg border border-border bg-muted/25 p-3"
               >
-                <div className="flex min-h-11 items-center justify-between rounded-xl bg-background pl-3 pr-1">
+                <div className="flex min-h-11 items-center justify-between rounded-md bg-background pl-3 pr-1">
                   <span className="text-xs font-medium text-muted-foreground">
                     Custom minutes
                   </span>
@@ -3018,7 +3018,7 @@ export default function FocusApp({
               onClick={() => setFieldNotesOpen((open) => !open)}
               aria-expanded={fieldNotesOpen}
               aria-controls="pip-field-notes"
-              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-2xl px-2 text-left transition-colors hover:bg-muted"
+              className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left transition-colors hover:bg-muted"
             >
               <span
                 className={`grid size-9 shrink-0 place-items-center rounded-xl bg-[#efbd5d] text-lg shadow-sm ${running ? 'animate-[pipBob_.55s_ease-in-out_infinite_alternate] motion-reduce:animate-none' : ''}`}
@@ -3046,7 +3046,7 @@ export default function FocusApp({
             {fieldNotesOpen && (
               <div
                 id="pip-field-notes"
-                className="mt-2 rounded-2xl bg-muted/45 p-3"
+                className="mt-2 rounded-lg bg-muted/45 p-3"
               >
                 <p className="text-xs leading-5 text-muted-foreground">
                   “{pipLine}”
@@ -3085,7 +3085,7 @@ export default function FocusApp({
 
         <div
           ref={sceneRef}
-          className="scene-shell relative order-1 h-[clamp(520px,68dvh,760px)] w-full min-w-0 self-start overflow-hidden rounded-[30px] border border-[#78988c] bg-[#bfd9d2] shadow-[0_24px_70px_rgba(45,55,36,0.16)] lg:sticky lg:top-[84px] lg:order-2 lg:h-[calc(100dvh-104px)] lg:max-h-[960px]"
+          className="scene-shell relative order-2 h-[clamp(520px,68dvh,760px)] w-full min-w-0 self-start overflow-hidden rounded-[16px] border border-[#78988c] bg-[#bfd9d2] shadow-[0_16px_42px_rgba(45,55,36,0.14)] lg:sticky lg:top-[84px] lg:h-[calc(100dvh-108px)] lg:max-h-[960px]"
         >
           <Suspense
             fallback={
@@ -3129,9 +3129,9 @@ export default function FocusApp({
 
           {!photoMode && (
             <div className="absolute inset-x-3 top-3 z-30 flex items-start justify-between gap-2 sm:inset-x-5 sm:top-5">
-              <div className="flex min-w-0 max-w-[calc(100%_-_7rem)] flex-1 items-center gap-2.5 rounded-2xl border border-white/40 bg-[#f6f2e6]/97 px-3 py-2.5 shadow-md sm:max-w-[min(52%,430px)] sm:gap-3 sm:px-4">
+              <div className="flex min-w-0 max-w-[calc(100%_-_7rem)] flex-1 items-center gap-2.5 rounded-lg border border-white/40 bg-[#f6f2e6]/97 px-3 py-2.5 shadow-md sm:max-w-[min(52%,430px)] sm:gap-3 sm:px-4">
                 <span
-                  className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#efd079] text-base shadow-sm"
+                  className="grid size-8 shrink-0 place-items-center rounded-md bg-[#efd079] text-base shadow-sm"
                   aria-hidden="true"
                 >
                   {completed ? (tourMode ? '🔭' : '🏡') : currentJob.icon}
@@ -3165,12 +3165,12 @@ export default function FocusApp({
                 <div
                   role="toolbar"
                   aria-label="World view controls"
-                  className="flex items-center gap-1 rounded-2xl border border-white/35 bg-[#f6f2e6]/95 p-1 shadow-md"
+                  className="flex items-center gap-1 rounded-lg border border-white/35 bg-[#f6f2e6]/95 p-1 shadow-md"
                 >
                   <button
                     type="button"
                     onClick={openAtlas}
-                    className="flex size-11 items-center justify-center gap-2 rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white 2xl:w-auto 2xl:px-3"
+                    className="flex size-11 items-center justify-center gap-2 rounded-md text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-[#31483f] 2xl:w-auto 2xl:px-3"
                     aria-label="Open the full continent atlas"
                     title="Open Continent Atlas (M)"
                   >
@@ -3183,7 +3183,7 @@ export default function FocusApp({
                     type="button"
                     onClick={() => openLivingTown()}
                     disabled={!worldSystemsHydrated}
-                    className="hidden size-11 items-center justify-center gap-2 rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white disabled:cursor-wait disabled:opacity-50 sm:flex 2xl:w-auto 2xl:px-3"
+                    className="hidden size-11 items-center justify-center gap-2 rounded-md text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-[#31483f] disabled:cursor-wait disabled:opacity-50 sm:flex 2xl:w-auto 2xl:px-3"
                     aria-label="Open the living town"
                     title={
                       worldSystemsHydrated
@@ -3201,7 +3201,7 @@ export default function FocusApp({
                     onClick={() => setSceneActionsOpen((open) => !open)}
                     aria-expanded={sceneActionsOpen}
                     aria-controls="scene-secondary-actions"
-                    className="flex size-11 items-center justify-center gap-2 rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white 2xl:w-auto 2xl:px-3"
+                    className="flex size-11 items-center justify-center gap-2 rounded-md text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-[#31483f] 2xl:w-auto 2xl:px-3"
                     aria-label="Show more world actions"
                     title="More World Actions"
                   >
@@ -3226,7 +3226,7 @@ export default function FocusApp({
                         );
                       });
                     }}
-                    className="hidden size-11 place-items-center rounded-xl text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-white sm:grid"
+                    className="hidden size-11 place-items-center rounded-md text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-[#31483f] sm:grid"
                     aria-label="Enter full-screen world view"
                     title="Enter Full-Screen World View"
                   >
@@ -3236,7 +3236,7 @@ export default function FocusApp({
                 {sceneActionsOpen && (
                   <div
                     id="scene-secondary-actions"
-                    className="absolute right-0 top-[calc(100%+0.5rem)] z-40 w-56 rounded-2xl border border-white/35 bg-[#f6f2e6]/98 p-1.5 text-[#465544] shadow-xl"
+                    className="absolute right-0 top-[calc(100%+0.5rem)] z-40 w-56 rounded-lg border border-white/35 bg-[#f6f2e6]/98 p-1.5 text-[#465544] shadow-xl"
                   >
                     <button
                       type="button"
@@ -3245,7 +3245,7 @@ export default function FocusApp({
                         setSceneActionsOpen(false);
                         openWorldLab();
                       }}
-                      className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-xs font-semibold transition-colors hover:bg-white/80 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-xs font-semibold transition-colors hover:bg-white/80 focus-visible:outline-[#31483f] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Settings2 className="size-4" aria-hidden="true" />
                       Customize district
@@ -3257,7 +3257,7 @@ export default function FocusApp({
                         setSceneActionsOpen(false);
                         generateNewWorld();
                       }}
-                      className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-xs font-semibold transition-colors hover:bg-white/80 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-xs font-semibold transition-colors hover:bg-white/80 focus-visible:outline-[#31483f] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Shuffle className="size-4" aria-hidden="true" />
                       <span className="min-w-0">
@@ -3273,7 +3273,7 @@ export default function FocusApp({
                         setSceneActionsOpen(false);
                         setDetailsOpen(true);
                       }}
-                      className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-xs font-semibold transition-colors hover:bg-white/80 focus-visible:outline-white"
+                      className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-xs font-semibold transition-colors hover:bg-white/80 focus-visible:outline-[#31483f]"
                     >
                       <MapIcon className="size-4" aria-hidden="true" /> Build
                       story
@@ -3291,7 +3291,7 @@ export default function FocusApp({
                 onClick={() => setCompactAtlasOpen((open) => !open)}
                 aria-expanded={compactAtlasOpen}
                 aria-controls="scene-compact-atlas"
-                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-white/25 bg-[#183c4b]/95 px-3 py-2 text-left text-white shadow-md transition-colors hover:bg-[#214b59] focus-visible:outline-white"
+                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-white/25 bg-[#183c4b]/95 px-3 py-2 text-left text-white shadow-md transition-colors hover:bg-[#214b59] focus-visible:outline-white"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <MapIcon className="size-4 shrink-0" aria-hidden="true" />
@@ -3316,13 +3316,13 @@ export default function FocusApp({
                 </div>
               )}
               <div
-                className="pointer-events-none mt-2 hidden rounded-2xl border border-white/25 bg-[#183c4b]/95 p-2.5 text-white shadow-md sm:block"
+                className="pointer-events-none mt-2 hidden rounded-lg border border-white/25 bg-[#183c4b]/95 p-2.5 text-white shadow-md sm:block"
                 role="note"
                 aria-label={`${activeBiome.name}. Its accent color marks the district border. The day and night cycle is automatic. Controls: WASD to walk, Shift to run, F to change view, and M to open the atlas.`}
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <span
-                    className="grid size-8 shrink-0 place-items-center rounded-xl border-[3px] bg-white/10 text-base"
+                    className="grid size-8 shrink-0 place-items-center rounded-md border-[3px] bg-white/10 text-base"
                     style={{ borderColor: activeBiome.accent }}
                     aria-hidden="true"
                   >
@@ -3378,7 +3378,7 @@ export default function FocusApp({
               <button
                 type="button"
                 onClick={saveWorldPhoto}
-                className="min-h-11 rounded-full border border-white/40 bg-[#f5d370] px-4 text-[10px] font-bold uppercase tracking-[0.12em] text-[#263426] shadow-lg transition-colors hover:bg-[#ffe59a] focus-visible:outline-[#f5d370]"
+                className="min-h-11 rounded-lg border border-white/40 bg-[#f5d370] px-4 text-[10px] font-bold uppercase tracking-[0.12em] text-[#263426] shadow-lg transition-colors hover:bg-[#ffe59a] focus-visible:outline-[#f5d370]"
                 title="Save a full-resolution PNG"
               >
                 Save PNG
@@ -3386,7 +3386,7 @@ export default function FocusApp({
               <button
                 type="button"
                 onClick={() => setPhotoMode(false)}
-                className="min-h-11 rounded-full border border-white/40 bg-[#263426]/96 px-4 text-[10px] font-bold uppercase tracking-[0.12em] text-white shadow-lg transition-colors hover:bg-[#315149] focus-visible:outline-[#f5d370]"
+                className="min-h-11 rounded-lg border border-white/40 bg-[#263426]/96 px-4 text-[10px] font-bold uppercase tracking-[0.12em] text-white shadow-lg transition-colors hover:bg-[#315149] focus-visible:outline-[#f5d370]"
                 title="Exit Photo Mode (Escape)"
               >
                 Exit · Esc
@@ -3400,12 +3400,12 @@ export default function FocusApp({
               <button
                 type="button"
                 onClick={() => converseWithResident(nearbyResident.id)}
-                className="absolute bottom-[162px] left-3 z-30 flex min-h-11 max-w-[calc(100%_-_10.5rem)] items-center gap-3 rounded-2xl border border-white/35 bg-[#263f39]/98 px-3 py-2.5 text-left text-white shadow-lg transition-[background-color,transform] hover:-translate-y-0.5 hover:bg-[#315149] focus-visible:outline-[#f5d370] motion-reduce:transform-none motion-reduce:transition-none sm:bottom-24 sm:left-auto sm:right-5 sm:max-w-[min(72vw,320px)]"
+                className="absolute bottom-[162px] left-3 z-30 flex min-h-11 max-w-[calc(100%_-_10.5rem)] items-center gap-3 rounded-lg border border-white/35 bg-[#263f39]/98 px-3 py-2.5 text-left text-white shadow-lg transition-[background-color,transform] hover:-translate-y-0.5 hover:bg-[#315149] focus-visible:outline-[#f5d370] motion-reduce:transform-none motion-reduce:transition-none sm:bottom-24 sm:left-auto sm:right-5 sm:max-w-[min(72vw,320px)]"
                 aria-label={`Talk to ${nearbyResident.name}`}
                 title={`Talk to ${nearbyResident.name} (E)`}
               >
                 <span
-                  className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#f5d370] text-base text-[#263426]"
+                  className="grid size-8 shrink-0 place-items-center rounded-md bg-[#f5d370] text-base text-[#263426]"
                   aria-hidden="true"
                 >
                   {nearbyResident.icon}
@@ -3483,7 +3483,7 @@ export default function FocusApp({
                 </div>
               )}
               {!tourMode && lastTownResult && !lastTownResult.duplicate && (
-                <div className="mx-auto mt-3 max-w-[620px] rounded-2xl border border-[#b9c9aa] bg-white/58 px-4 py-3 text-left">
+                <div className="mx-auto mt-3 max-w-[620px] rounded-lg border border-[#b9c9aa] bg-white/58 px-4 py-3 text-left">
                   <p className="text-xs font-semibold leading-5 text-[#42513f]">
                     {lastTownResult.summary}
                   </p>
@@ -3567,7 +3567,7 @@ export default function FocusApp({
 
           {!photoMode && (
             <div
-              className={`absolute bottom-3 left-1/2 z-20 w-[calc(100%_-_1.5rem)] max-w-[760px] -translate-x-1/2 rounded-2xl border border-white/25 bg-[#263426]/94 px-3 py-3 text-white shadow-lg transition-opacity duration-200 motion-reduce:transition-none sm:bottom-5 sm:w-[calc(100%_-_2.5rem)] sm:px-4 ${completed && !completionDismissed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
+              className={`absolute bottom-3 left-1/2 z-20 w-[calc(100%_-_1.5rem)] max-w-[760px] -translate-x-1/2 rounded-lg border border-white/25 bg-[#263426]/94 px-3 py-3 text-white shadow-lg transition-opacity duration-200 motion-reduce:transition-none sm:bottom-5 sm:w-[calc(100%_-_2.5rem)] sm:px-4 ${completed && !completionDismissed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
             >
               <div className="flex items-center gap-1" aria-hidden="true">
                 {jobs.map((job, index) => (
@@ -3620,8 +3620,8 @@ export default function FocusApp({
             </p>
           </div>
           {initialUser ? (
-            <div className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3 shadow-sm">
-              <span className="grid size-10 place-items-center rounded-xl bg-primary text-sm font-bold uppercase text-primary-foreground">
+            <div className="flex items-center gap-3 rounded-lg border border-border bg-card p-3 shadow-sm">
+              <span className="grid size-10 place-items-center rounded-md bg-primary text-sm font-bold uppercase text-primary-foreground">
                 {initialUser.email.slice(0, 1)}
               </span>
               <div className="min-w-0">
@@ -3638,13 +3638,13 @@ export default function FocusApp({
             <a
               href={signInPath}
               target="_top"
-              className="flex min-h-11 items-center gap-2 rounded-2xl bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+              className="flex min-h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
             >
               <LogIn className="size-4" aria-hidden="true" /> Sign In to Start
               Your Year
             </a>
           ) : (
-            <span className="flex min-h-11 items-center gap-2 rounded-2xl border border-border bg-card px-5 py-3 text-pretty text-sm font-semibold text-muted-foreground">
+            <span className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-card px-5 py-3 text-pretty text-sm font-semibold text-muted-foreground">
               <span
                 className="grid size-5 shrink-0 place-items-center rounded-full bg-white font-bold text-[#4285f4] shadow-sm"
                 aria-hidden="true"
@@ -3658,7 +3658,7 @@ export default function FocusApp({
 
         {statsError && (
           <div
-            className="mt-5 rounded-2xl border border-[#d9a95b]/45 bg-[#fff3d9] px-4 py-3 text-xs font-medium text-[#765824]"
+            className="mt-5 rounded-lg border border-[#d9a95b]/45 bg-[#fff3d9] px-4 py-3 text-xs font-medium text-[#765824]"
             role="alert"
           >
             {statsError}
@@ -3671,7 +3671,7 @@ export default function FocusApp({
           </output>
         )}
 
-        <div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-8 grid gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-2 xl:grid-cols-4">
           {[
             {
               icon: <Timer />,
@@ -3698,12 +3698,9 @@ export default function FocusApp({
               note: `${profile?.unlockedDetails ?? 8} permanent unlocks`,
             },
           ].map((stat) => (
-            <article
-              key={stat.label}
-              className="rounded-[24px] border border-border bg-card p-5 shadow-[0_14px_40px_rgba(45,55,36,0.05)]"
-            >
+            <article key={stat.label} className="bg-card p-5">
               <div className="flex items-center justify-between">
-                <span className="grid size-9 place-items-center rounded-xl bg-muted text-primary [&_svg]:size-4">
+                <span className="grid size-9 place-items-center rounded-md bg-muted text-primary [&_svg]:size-4">
                   {stat.icon}
                 </span>
                 {statsLoading && (
@@ -3725,7 +3722,7 @@ export default function FocusApp({
         </div>
 
         <div className="mt-4 grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,.65fr)]">
-          <article className="min-w-0 rounded-[28px] border border-border bg-card p-5 shadow-[0_18px_55px_rgba(45,55,36,0.06)] sm:p-6">
+          <article className="min-w-0 rounded-xl border border-border bg-card p-5 shadow-[0_12px_32px_rgba(45,55,36,0.05)] sm:p-6">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
@@ -3796,11 +3793,11 @@ export default function FocusApp({
             </div>
           </article>
 
-          <article className="relative min-w-0 overflow-hidden rounded-[28px] border border-[#b79a59]/35 bg-[#394936] p-6 text-[#fffaf0] shadow-[0_18px_55px_rgba(45,55,36,0.14)]">
+          <article className="relative min-w-0 overflow-hidden rounded-xl border border-[#b79a59]/35 bg-[#394936] p-6 text-[#fffaf0] shadow-[0_12px_34px_rgba(45,55,36,0.13)]">
             <span className="level-glow" aria-hidden="true" />
             <div className="relative">
               <div className="flex items-center justify-between">
-                <span className="grid size-11 place-items-center rounded-2xl bg-[#efd173] text-[#4e421d]">
+                <span className="grid size-11 place-items-center rounded-lg bg-[#efd173] text-[#4e421d]">
                   <Crown className="size-5" />
                 </span>
                 <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.14em]">
@@ -3842,7 +3839,7 @@ export default function FocusApp({
             onClick={() => setJourneyGoalsOpen((open) => !open)}
             aria-expanded={journeyGoalsOpen}
             aria-controls="journey-goals-and-badges"
-            className="flex min-h-11 w-full items-center justify-between gap-4 rounded-2xl border border-border bg-card px-4 py-2.5 text-left shadow-[0_10px_30px_rgba(45,55,36,0.04)] transition-colors hover:bg-muted/45"
+            className="flex min-h-11 w-full items-center justify-between gap-4 rounded-lg border border-border bg-card px-4 py-2.5 text-left transition-colors hover:border-primary/35 hover:bg-muted/45"
           >
             <span className="flex min-w-0 items-center gap-3">
               <Gift
@@ -3869,7 +3866,7 @@ export default function FocusApp({
               id="journey-goals-and-badges"
               className="mt-3 grid gap-4 xl:grid-cols-2"
             >
-              <article className="rounded-[28px] border border-border bg-card p-5 sm:p-6">
+              <article className="rounded-xl border border-border bg-card p-5 sm:p-6">
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
@@ -3912,10 +3909,10 @@ export default function FocusApp({
                     return (
                       <div
                         key={quest.label}
-                        className="rounded-2xl bg-muted/55 p-3.5"
+                        className="rounded-lg bg-muted/55 p-3.5"
                       >
                         <div className="flex items-center gap-3">
-                          <span className="grid size-9 place-items-center rounded-xl bg-card text-lg shadow-sm">
+                          <span className="grid size-9 place-items-center rounded-md bg-card text-lg">
                             {quest.icon}
                           </span>
                           <div className="min-w-0 flex-1">
@@ -3944,7 +3941,7 @@ export default function FocusApp({
                 </div>
               </article>
 
-              <article className="rounded-[28px] border border-border bg-card p-5 sm:p-6">
+              <article className="rounded-xl border border-border bg-card p-5 sm:p-6">
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
@@ -3963,10 +3960,10 @@ export default function FocusApp({
                     return (
                       <div
                         key={achievement.name}
-                        className={`rounded-2xl border p-3 text-center transition ${earned ? 'border-[#d5b45d]/55 bg-[#fff6d9]' : 'border-border bg-muted/45 grayscale'}`}
+                        className={`rounded-lg border p-3 text-center transition-colors ${earned ? 'border-[#d5b45d]/55 bg-[#fff6d9]' : 'border-border bg-muted/45 grayscale'}`}
                       >
                         <span
-                          className={`mx-auto grid size-9 place-items-center rounded-xl text-lg ${earned ? 'bg-white shadow-sm' : 'bg-muted'}`}
+                          className={`mx-auto grid size-9 place-items-center rounded-md text-lg ${earned ? 'bg-white' : 'bg-muted'}`}
                         >
                           {earned ? achievement.icon : '🔒'}
                         </span>
@@ -3991,7 +3988,7 @@ export default function FocusApp({
             onClick={() => setJourneyRecentOpen((open) => !open)}
             aria-expanded={journeyRecentOpen}
             aria-controls="journey-recent-sessions"
-            className="flex min-h-11 w-full items-center justify-between gap-4 rounded-2xl border border-border bg-card px-4 py-2.5 text-left shadow-[0_10px_30px_rgba(45,55,36,0.04)] transition-colors hover:bg-muted/45"
+            className="flex min-h-11 w-full items-center justify-between gap-4 rounded-lg border border-border bg-card px-4 py-2.5 text-left transition-colors hover:border-primary/35 hover:bg-muted/45"
           >
             <span className="flex min-w-0 items-center gap-3">
               <CalendarDays
@@ -4016,7 +4013,7 @@ export default function FocusApp({
           {journeyRecentOpen && (
             <article
               id="journey-recent-sessions"
-              className="mt-3 overflow-hidden rounded-[28px] border border-border bg-card p-5 sm:p-6"
+              className="mt-3 overflow-hidden rounded-xl border border-border bg-card p-5 sm:p-6"
             >
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
                 <div>
@@ -4039,7 +4036,7 @@ export default function FocusApp({
               </div>
               <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 {(progressDashboard?.recent ?? []).length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-border bg-muted/35 p-5 md:col-span-2 xl:col-span-4">
+                  <div className="rounded-lg border border-dashed border-border bg-muted/35 p-5 md:col-span-2 xl:col-span-4">
                     <p className="text-sm font-semibold">
                       The chronicle is waiting.
                     </p>
@@ -4055,11 +4052,11 @@ export default function FocusApp({
                     return (
                       <article
                         key={session.id}
-                        className="min-w-0 rounded-2xl border border-border bg-muted/35 p-4"
+                        className="min-w-0 rounded-lg border border-border bg-muted/35 p-4"
                       >
                         <div className="flex items-center justify-between gap-3">
                           <span
-                            className="grid size-10 shrink-0 place-items-center rounded-xl bg-card text-lg shadow-sm"
+                            className="grid size-10 shrink-0 place-items-center rounded-md bg-card text-lg"
                             aria-hidden="true"
                           >
                             {biome.icon}
@@ -4093,7 +4090,7 @@ export default function FocusApp({
             onClick={() => setJourneyWorldOpen((open) => !open)}
             aria-expanded={journeyWorldOpen}
             aria-controls="journey-world-details"
-            className="flex min-h-11 w-full items-center justify-between gap-4 rounded-2xl border border-border bg-card px-4 py-2.5 text-left shadow-[0_10px_30px_rgba(45,55,36,0.04)] transition-colors hover:bg-muted/45"
+            className="flex min-h-11 w-full items-center justify-between gap-4 rounded-lg border border-border bg-card px-4 py-2.5 text-left transition-colors hover:border-primary/35 hover:bg-muted/45"
           >
             <span className="flex min-w-0 items-center gap-3">
               <MapIcon
@@ -4118,7 +4115,7 @@ export default function FocusApp({
           </button>
           {journeyWorldOpen && (
             <div id="journey-world-details">
-              <article className="mt-3 overflow-hidden rounded-[28px] border border-[#9dad95] bg-[#263b31] p-5 text-[#f7f2e4] shadow-[0_22px_60px_rgba(36,56,45,0.16)] sm:p-6">
+              <article className="mt-3 overflow-hidden rounded-xl border border-[#9dad95] bg-[#263b31] p-5 text-[#f7f2e4] shadow-[0_14px_38px_rgba(36,56,45,0.14)] sm:p-6">
                 <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#b9cca8]">
@@ -4170,7 +4167,7 @@ export default function FocusApp({
                   ].map((stat) => (
                     <div
                       key={stat.label}
-                      className="rounded-2xl border border-white/12 bg-white/7 p-4"
+                      className="rounded-lg border border-white/12 bg-white/7 p-4"
                     >
                       <p className="text-2xl font-semibold tracking-[-0.05em] text-[#f5d779] tabular-nums">
                         {stat.value}
@@ -4194,11 +4191,11 @@ export default function FocusApp({
                     return (
                       <div
                         key={biome.id}
-                        className="rounded-2xl border border-white/12 bg-white/7 p-3.5"
+                        className="rounded-lg border border-white/12 bg-white/7 p-3.5"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span
-                            className="grid size-8 place-items-center rounded-xl bg-white/10 text-base"
+                            className="grid size-8 place-items-center rounded-md bg-white/10 text-base"
                             aria-hidden="true"
                           >
                             {biome.icon}
@@ -4228,7 +4225,7 @@ export default function FocusApp({
                 </div>
               </article>
 
-              <article className="mt-4 rounded-[28px] border border-border bg-card p-5 sm:p-6">
+              <article className="mt-4 rounded-xl border border-border bg-card p-5 sm:p-6">
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
@@ -4264,7 +4261,7 @@ export default function FocusApp({
       </section>
 
       <Dialog open={atlasOpen} onOpenChange={setAtlasOpen}>
-        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-[1200px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[28px] p-4 sm:max-h-[94dvh] sm:max-w-[1200px] sm:p-6 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:rounded-xl">
+        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-[1200px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[16px] p-4 sm:max-h-[94dvh] sm:max-w-[1200px] sm:p-6 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:rounded-md">
           <DialogHeader>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">
               Connected continent · 120 chapters
@@ -4294,7 +4291,7 @@ export default function FocusApp({
             selected={worldConfig.biome}
           />
 
-          <div className="flex flex-col gap-2 rounded-2xl border border-border bg-muted/40 px-4 py-3 text-[10px] leading-4 text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/40 px-4 py-3 text-[10px] leading-4 text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
             <span>
               {sessionLocked
                 ? `${sessionLockReason}. District travel is temporarily unavailable.`
@@ -4333,7 +4330,7 @@ export default function FocusApp({
       </Dialog>
 
       <Dialog open={worldLabOpen} onOpenChange={setWorldLabOpen}>
-        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-[1100px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[28px] p-5 sm:max-h-[92dvh] sm:max-w-[1100px] sm:p-7 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:rounded-xl">
+        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-[1100px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[16px] p-5 sm:max-h-[92dvh] sm:max-w-[1100px] sm:p-6 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:rounded-md">
           <DialogHeader>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">
               Connected continent atlas
@@ -4365,7 +4362,7 @@ export default function FocusApp({
                   onClick={() =>
                     setWorldDraft(configForBiome(biome.id, worldDraft))
                   }
-                  className={`min-h-11 rounded-2xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-muted/35 hover:border-primary/55 hover:bg-muted'}`}
+                  className={`min-h-11 rounded-lg border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${selected ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border bg-muted/35 hover:border-primary/55 hover:bg-muted'}`}
                 >
                   <span className="text-xl" aria-hidden="true">
                     {biome.icon}
@@ -4388,7 +4385,7 @@ export default function FocusApp({
             })}
           </div>
 
-          <div className="grid gap-3 rounded-2xl border border-[#a9baa0] bg-[#edf3e9] p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <div className="grid gap-3 rounded-lg border border-[#a9baa0] bg-[#edf3e9] p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
             <label htmlFor="world-seed" className="block">
               <span className="text-[10px] font-bold uppercase tracking-[0.13em] text-[#62725e]">
                 World seed
@@ -4441,7 +4438,7 @@ export default function FocusApp({
             {WORLD_LAB_GROUPS.map((group) => (
               <fieldset
                 key={group.key}
-                className="rounded-2xl border border-border bg-muted/28 p-4"
+                className="rounded-lg border border-border bg-muted/28 p-4"
               >
                 <legend className="sr-only">{group.label}</legend>
                 <div className="mb-3">
@@ -4504,7 +4501,7 @@ export default function FocusApp({
       </Dialog>
 
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-[900px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[28px] p-5 sm:max-h-[88dvh] sm:max-w-[900px] sm:p-7 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:rounded-xl">
+        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-[900px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[16px] p-5 sm:max-h-[88dvh] sm:max-w-[900px] sm:p-6 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:rounded-md">
           <DialogHeader>
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary">
               Pip’s complete construction ledger
@@ -4529,7 +4526,7 @@ export default function FocusApp({
             {jobs.map((job, index) => (
               <div
                 key={job.label}
-                className={`rounded-2xl border p-3.5 ${index < builtCount ? 'border-[#b7c8a8] bg-[#eff5e9]' : index === builtCount ? 'border-[#d4ae52] bg-[#fff6d9]' : 'border-border bg-muted/35'}`}
+                className={`rounded-lg border p-3.5 ${index < builtCount ? 'border-[#b7c8a8] bg-[#eff5e9]' : index === builtCount ? 'border-[#d4ae52] bg-[#fff6d9]' : 'border-border bg-muted/35'}`}
               >
                 <div className="flex items-center gap-3">
                   <span className="grid size-9 place-items-center rounded-xl bg-card text-lg shadow-sm">

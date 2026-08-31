@@ -131,7 +131,7 @@ const TOWN_TABS: readonly TownTabDefinition[] = [
 ] as const;
 
 const TOUCH_BUTTON =
-  'min-h-11 touch-manipulation rounded-xl transition-colors motion-reduce:transition-none';
+  'min-h-11 touch-manipulation rounded-md transition-colors motion-reduce:transition-none';
 const NATIVE_CONTROL =
   'touch-manipulation outline-none transition-[background-color,border-color,color,box-shadow] focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none';
 
@@ -1287,7 +1287,7 @@ export function LivingTownPanel({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="h-[min(96dvh,920px)] max-h-[96dvh] min-w-0 max-w-[1180px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden overscroll-contain rounded-[26px] p-0 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] sm:max-w-[1180px]"
+        className="h-[min(96dvh,920px)] max-h-[96dvh] min-w-0 max-w-[1180px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden overscroll-contain rounded-[14px] p-0 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] sm:max-w-[1180px]"
       >
         <DialogHeader className="relative min-w-0 overflow-hidden border-b border-white/10 bg-[#263b31] px-5 py-5 pr-16 text-[#f8f4e8] sm:px-6 sm:py-6 sm:pr-20">
           <div

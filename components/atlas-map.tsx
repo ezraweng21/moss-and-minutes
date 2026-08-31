@@ -472,8 +472,8 @@ export function AtlasMap({
     <section
       className={
         compact
-          ? 'relative isolate w-full overflow-hidden rounded-2xl border border-white/25 bg-[#183c4b]'
-          : 'relative isolate w-full overflow-hidden rounded-[28px] border border-[#9caf9d] bg-[#d8ece8] shadow-[0_24px_70px_rgba(42,69,62,0.15)]'
+          ? 'relative isolate w-full overflow-hidden rounded-lg border border-white/25 bg-[#183c4b]'
+          : 'relative isolate w-full overflow-hidden rounded-[14px] border border-[#9caf9d] bg-[#d8ece8] shadow-[0_16px_44px_rgba(42,69,62,0.14)]'
       }
       aria-label={
         compact
@@ -487,7 +487,7 @@ export function AtlasMap({
         className={
           compact
             ? 'sr-only'
-            : 'pointer-events-none absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-white/45 bg-[#f8f1d9]/92 px-3 py-2 text-[11px] font-bold text-[#31483f] shadow-md backdrop-blur-sm sm:left-4 sm:top-4'
+            : 'pointer-events-none absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-white/45 bg-[#f8f1d9]/92 px-3 py-2 text-[11px] font-bold text-[#31483f] shadow-md backdrop-blur-sm sm:left-4 sm:top-4'
         }
       >
         <span className="flex items-center gap-1.5">
@@ -1068,7 +1068,7 @@ export function AtlasMap({
       </svg>
 
       {compact && selectedBiome && (
-        <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-between gap-2 rounded-xl border border-white/20 bg-[#122f39]/96 px-3 py-2 text-white shadow-sm">
+        <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-between gap-2 rounded-md border border-white/20 bg-[#122f39]/96 px-3 py-2 text-white shadow-sm">
           <span className="min-w-0 truncate text-[11px] font-extrabold tracking-[-0.01em]">
             {selectedBiome.icon} {selectedBiome.name}
           </span>

@@ -8362,7 +8362,7 @@ export function InfiniteWorld({
                 previous === 'third' ? 'first' : 'third',
               )
             }
-            className="absolute right-3 top-[74px] z-30 min-h-11 rounded-full border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[78px]"
+            className="absolute right-3 top-[74px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[78px]"
             aria-label={
               viewMode === 'third'
                 ? 'Enter first-person view'
@@ -8392,7 +8392,7 @@ export function InfiniteWorld({
                 ? 'Automatic day and night is paused by reduced motion settings'
                 : `${dayCycleAuto ? 'Pause' : 'Resume'} the automatic day and night cycle. Current phase: ${dayPhaseLabel}`
             }
-            className="absolute right-3 top-[122px] z-30 min-h-11 rounded-full border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] disabled:cursor-not-allowed disabled:opacity-70 sm:right-5 sm:top-[126px]"
+            className="absolute right-3 top-[122px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] disabled:cursor-not-allowed disabled:opacity-70 sm:right-5 sm:top-[126px]"
             title={
               motionReduced
                 ? 'Paused for reduced motion'
@@ -8425,7 +8425,7 @@ export function InfiniteWorld({
           {viewMode === 'first' && (
             <output
               aria-live="polite"
-              className="pointer-events-none absolute right-3 top-[172px] z-30 rounded-full border border-white/30 bg-[#263426]/68 px-3 py-1.5 text-[8px] font-bold uppercase tracking-[0.1em] text-white/85 shadow-lg backdrop-blur-md sm:right-5 sm:top-[176px] sm:text-[9px]"
+              className="pointer-events-none absolute right-3 top-[172px] z-30 rounded-md border border-white/30 bg-[#263426]/68 px-3 py-1.5 text-[8px] font-bold uppercase tracking-[0.1em] text-white/85 shadow-lg backdrop-blur-md sm:right-5 sm:top-[176px] sm:text-[9px]"
             >
               {mouseCaptured
                 ? 'Mouse captured · Esc releases'
@@ -8434,7 +8434,7 @@ export function InfiniteWorld({
                   : 'Click world to capture mouse'}
             </output>
           )}
-          <div className="pointer-events-none absolute bottom-[86px] left-1/2 z-20 w-max max-w-[calc(100%_-_1rem)] -translate-x-1/2 whitespace-normal rounded-full border border-white/35 bg-[#263426]/72 px-3 py-1.5 text-center text-[9px] font-bold uppercase leading-4 tracking-[0.13em] text-white/85 shadow-lg backdrop-blur-md sm:whitespace-nowrap sm:text-[10px]">
+          <div className="pointer-events-none absolute bottom-[86px] left-1/2 z-20 w-max max-w-[calc(100%_-_1rem)] -translate-x-1/2 whitespace-normal rounded-md border border-white/35 bg-[#263426]/72 px-3 py-1.5 text-center text-[9px] font-bold uppercase leading-4 tracking-[0.13em] text-white/85 shadow-lg backdrop-blur-md sm:whitespace-nowrap sm:text-[10px]">
             {hoveredSecret
               ? foundSecrets.includes(hoveredSecret)
                 ? 'Oddity rediscovered · click it'

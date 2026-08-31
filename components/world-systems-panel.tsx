@@ -259,7 +259,7 @@ const RESIDENTS: ReadonlyArray<{
 const NATIVE_CONTROL_CLASS =
   'touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-[background-color,border-color,color,opacity,transform] motion-reduce:transition-none';
 const ACTION_BUTTON_CLASS =
-  'min-h-11 touch-manipulation rounded-xl transition-colors motion-reduce:transition-none';
+  'min-h-11 touch-manipulation rounded-md transition-colors motion-reduce:transition-none';
 
 function boundedPercentage(value: number) {
   return Math.round(Math.min(1, Math.max(0, Number(value) || 0)) * 100);
@@ -1210,7 +1210,7 @@ export function WorldSystemsPanel({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="h-[calc(100dvh-0.75rem)] max-h-[calc(100dvh-0.75rem)] w-[calc(100%-0.75rem)] min-w-0 max-w-[1280px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden overscroll-contain rounded-[22px] p-0 sm:h-[min(94dvh,900px)] sm:max-h-[94dvh] sm:w-full sm:max-w-[1280px] sm:rounded-[28px]"
+        className="h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] min-w-0 max-w-[1280px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden overscroll-contain rounded-[14px] p-0 sm:h-[min(94dvh,900px)] sm:max-h-[94dvh] sm:w-full sm:max-w-[1280px]"
       >
         <DialogHeader className="relative border-b border-white/10 bg-[#263b31] px-5 py-5 pr-16 text-[#f8f4e8] [padding-top:max(1.25rem,env(safe-area-inset-top))] sm:px-6 sm:py-6 sm:pr-20 sm:[padding-top:max(1.5rem,env(safe-area-inset-top))]">
           <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#cbdcbb]">
