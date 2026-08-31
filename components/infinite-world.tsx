@@ -1051,7 +1051,7 @@ export function InfiniteWorld({
     renderer.domElement.setAttribute('role', 'img');
     renderer.domElement.setAttribute(
       'aria-label',
-      `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Use W A S D or arrow keys to walk Pip. In third person, drag to orbit and scroll to zoom. In first person, click the world to capture the mouse and press Escape to release it.`,
+      `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Use W A S D or arrow keys to walk Pip. In third person, hold the right or left mouse button and drag to orbit, then use the wheel to zoom. On touch screens, drag to orbit and pinch to zoom. In first person, click the world to capture the mouse, right-drag as a fallback, and press Escape to release it.`,
     );
     renderer.domElement.style.touchAction = 'none';
     mount.insertBefore(renderer.domElement, mount.firstChild);
@@ -1070,6 +1070,17 @@ export function InfiniteWorld({
     controls.enableDamping = !reduceMotion;
     controls.dampingFactor = 0.075;
     controls.enablePan = false;
+    controls.rotateSpeed = 0.82;
+    controls.zoomSpeed = 1.15;
+    controls.cursorStyle = 'grab';
+    controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+    controls.mouseButtons.MIDDLE = THREE.MOUSE.DOLLY;
+    // Right-drag is handled below so it stays an orbit gesture even while
+    // Shift is held to run. OrbitControls otherwise converts modified rotate
+    // gestures into disabled panning.
+    controls.mouseButtons.RIGHT = null;
+    controls.touches.ONE = THREE.TOUCH.ROTATE;
+    controls.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
     controls.minDistance = config.camera === 'explore' ? 6 : 10;
     controls.maxDistance = config.camera === 'explore' ? 105 : 145;
     controls.minPolarAngle = Math.PI * 0.15;
@@ -1079,6 +1090,10 @@ export function InfiniteWorld({
       districtLevel(config.biome) + 1.1,
       selectedDistrict.z,
     );
+    renderer.domElement.dataset.cameraControls =
+      'right-drag-orbit left-drag-orbit wheel-zoom touch-drag-pinch';
+    renderer.domElement.dataset.cameraGesture = 'idle';
+    renderer.domElement.dataset.cameraRevision = '0';
 
     const hemisphere = new THREE.HemisphereLight(
       light.hemi,
@@ -6820,6 +6835,11 @@ export function InfiniteWorld({
     let firstYaw = 0;
     let firstPitch = -0.08;
     let lookPointer: [number, number] | null = null;
+    let rightOrbitPointer: {
+      id: number;
+      x: number;
+      y: number;
+    } | null = null;
     let pointerLockUnavailable = false;
     const supportsPointerLock =
       typeof renderer.domElement.requestPointerLock === 'function';
@@ -6871,15 +6891,32 @@ export function InfiniteWorld({
       return hit?.object.userData.secretId as string | undefined;
     }
     function onPointerDown(event: PointerEvent) {
-      if (!event.isPrimary || event.button !== 0) return;
-      pointerDown = [event.clientX, event.clientY];
-      if (viewModeRef.current !== 'first') return;
+      if (!event.isPrimary) return;
+      if (viewModeRef.current !== 'first') {
+        if (event.button === 0) pointerDown = [event.clientX, event.clientY];
+        if (event.button === 2) {
+          event.preventDefault();
+          rightOrbitPointer = {
+            id: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+          };
+          renderer.domElement.setPointerCapture(event.pointerId);
+          renderer.domElement.style.cursor = 'grabbing';
+          renderer.domElement.dataset.cameraGesture = 'orbit';
+        }
+        if (event.button === 0 || event.button === 2) setHoveredSecret(null);
+        return;
+      }
+      if (event.button !== 0 && event.button !== 2) return;
       setHoveredSecret(null);
-      if (photoModeRef.current) {
+      if (event.button === 2 || photoModeRef.current) {
+        event.preventDefault();
         lookPointer = [event.clientX, event.clientY];
         renderer.domElement.setPointerCapture(event.pointerId);
         return;
       }
+      pointerDown = [event.clientX, event.clientY];
       if (
         event.pointerType === 'mouse' &&
         supportsPointerLock &&
@@ -6902,8 +6939,26 @@ export function InfiniteWorld({
       renderer.domElement.setPointerCapture(event.pointerId);
     }
     function onPointerUp(event: PointerEvent) {
+      if (event.button === 2 && rightOrbitPointer?.id === event.pointerId) {
+        rightOrbitPointer = null;
+        renderer.domElement.style.cursor = controls.cursorStyle;
+        renderer.domElement.dataset.cameraGesture = 'idle';
+        renderer.domElement.dataset.cameraAzimuth = controls
+          .getAzimuthalAngle()
+          .toFixed(4);
+        renderer.domElement.dataset.cameraPolar = controls
+          .getPolarAngle()
+          .toFixed(4);
+        renderer.domElement.dataset.cameraDistance = controls
+          .getDistance()
+          .toFixed(2);
+        renderer.domElement.dataset.cameraRevision = String(
+          Number(renderer.domElement.dataset.cameraRevision ?? '0') + 1,
+        );
+      }
       if (
         viewModeRef.current !== 'first' &&
+        event.button === 0 &&
         pointerDown &&
         Math.hypot(
           event.clientX - pointerDown[0],
@@ -6921,11 +6976,36 @@ export function InfiniteWorld({
     function onPointerCancel(event: PointerEvent) {
       pointerDown = null;
       lookPointer = null;
+      if (rightOrbitPointer?.id === event.pointerId) {
+        rightOrbitPointer = null;
+        renderer.domElement.style.cursor = controls.cursorStyle;
+        renderer.domElement.dataset.cameraGesture = 'idle';
+      }
       if (renderer.domElement.hasPointerCapture(event.pointerId))
         renderer.domElement.releasePointerCapture(event.pointerId);
     }
     function onPointerMove(event: PointerEvent) {
       if (document.pointerLockElement === renderer.domElement) return;
+      if (
+        viewModeRef.current === 'third' &&
+        rightOrbitPointer?.id === event.pointerId &&
+        (event.buttons & 2) === 2
+      ) {
+        const height = Math.max(1, renderer.domElement.clientHeight);
+        const movementX = event.clientX - rightOrbitPointer.x;
+        const movementY = event.clientY - rightOrbitPointer.y;
+        controls.rotateLeft(
+          (Math.PI * 2 * movementX * controls.rotateSpeed) / height,
+        );
+        controls.rotateUp(
+          (Math.PI * 2 * movementY * controls.rotateSpeed) / height,
+        );
+        controls.update();
+        rightOrbitPointer.x = event.clientX;
+        rightOrbitPointer.y = event.clientY;
+        renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
       if (viewModeRef.current === 'first' && event.buttons && lookPointer) {
         updateFirstPersonLook(
           (event.clientX - lookPointer[0]) * 1.85,
@@ -6948,6 +7028,12 @@ export function InfiniteWorld({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
+    const preventWorldContextMenu = (event: MouseEvent) =>
+      event.preventDefault();
+    renderer.domElement.addEventListener(
+      'contextmenu',
+      preventWorldContextMenu,
+    );
     const onCaptureWorld = (event: Event) => {
       const detail = (
         event as CustomEvent<{
@@ -6970,6 +7056,9 @@ export function InfiniteWorld({
       onWindowBlur();
       pointerDown = null;
       lookPointer = null;
+      rightOrbitPointer = null;
+      renderer.domElement.style.cursor = controls.cursorStyle;
+      renderer.domElement.dataset.cameraGesture = 'idle';
       if (document.pointerLockElement === renderer.domElement)
         document.exitPointerLock();
     };
@@ -8311,6 +8400,10 @@ export function InfiniteWorld({
       renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener(
+        'contextmenu',
+        preventWorldContextMenu,
+      );
+      renderer.domElement.removeEventListener(
         'moss-minutes:capture-world',
         onCaptureWorld,
       );
@@ -8365,9 +8458,10 @@ export function InfiniteWorld({
             className="absolute right-3 top-[74px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[78px]"
             aria-label={
               viewMode === 'third'
-                ? 'Enter first-person view'
-                : 'Return to third-person view'
+                ? 'Enter first-person view. Click the world to look around.'
+                : 'Return to third-person view. Right-drag to orbit.'
             }
+            aria-keyshortcuts="F"
           >
             <span className="sm:hidden">
               {viewMode === 'third' ? 'First person' : 'Show Pip'}
@@ -8425,13 +8519,13 @@ export function InfiniteWorld({
           {viewMode === 'first' && (
             <output
               aria-live="polite"
-              className="pointer-events-none absolute right-3 top-[172px] z-30 rounded-md border border-white/30 bg-[#263426]/68 px-3 py-1.5 text-[8px] font-bold uppercase tracking-[0.1em] text-white/85 shadow-lg backdrop-blur-md sm:right-5 sm:top-[176px] sm:text-[9px]"
+              className="pointer-events-none absolute right-3 top-[172px] z-30 rounded-md border border-white/30 bg-[#263426]/68 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-white/85 shadow-lg backdrop-blur-md sm:right-5 sm:top-[176px] sm:text-[11px]"
             >
               {mouseCaptured
-                ? 'Mouse captured · Esc releases'
+                ? 'Mouse look on · Esc releases cursor'
                 : mouseLookFallback
-                  ? 'Pointer lock blocked · drag to look'
-                  : 'Click world to capture mouse'}
+                  ? 'Drag anywhere to look'
+                  : 'Click world for mouse look'}
             </output>
           )}
           <div className="pointer-events-none absolute bottom-[86px] left-1/2 z-20 w-max max-w-[calc(100%_-_1rem)] -translate-x-1/2 whitespace-normal rounded-md border border-white/35 bg-[#263426]/72 px-3 py-1.5 text-center text-[9px] font-bold uppercase leading-4 tracking-[0.13em] text-white/85 shadow-lg backdrop-blur-md sm:whitespace-nowrap sm:text-[10px]">

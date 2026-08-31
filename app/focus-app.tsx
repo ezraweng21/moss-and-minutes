@@ -28,6 +28,7 @@ import {
   Map as MapIcon,
   MessageCircle,
   Minus,
+  MousePointer2,
   Pause,
   Play,
   Plus,
@@ -3172,6 +3173,7 @@ export default function FocusApp({
                     onClick={openAtlas}
                     className="flex size-11 items-center justify-center gap-2 rounded-md text-[#465544] transition-colors hover:bg-white/80 focus-visible:outline-[#31483f] 2xl:w-auto 2xl:px-3"
                     aria-label="Open the full continent atlas"
+                    aria-keyshortcuts="M"
                     title="Open Continent Atlas (M)"
                   >
                     <MapIcon className="size-4" aria-hidden="true" />
@@ -3318,7 +3320,7 @@ export default function FocusApp({
               <div
                 className="pointer-events-none mt-2 hidden rounded-lg border border-white/25 bg-[#183c4b]/95 p-2.5 text-white shadow-md sm:block"
                 role="note"
-                aria-label={`${activeBiome.name}. Its accent color marks the district border. The day and night cycle is automatic. Controls: WASD to walk, Shift to run, F to change view, and M to open the atlas.`}
+                aria-label={`${activeBiome.name}. Its accent color marks the district border. The day and night cycle is automatic. Right-drag to orbit the third-person camera and use the wheel to zoom. On touch screens, drag to orbit and pinch to zoom. Controls: WASD to walk, Shift to run, F to change view, and M to open the atlas.`}
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <span
@@ -3345,11 +3347,18 @@ export default function FocusApp({
                         ? sessionLockReason
                         : 'Automatic day/night cycle'}
                     </p>
+                    <p className="mt-1.5 flex items-center gap-1.5 text-[10px] font-bold leading-4 text-[#f6d66c]">
+                      <MousePointer2
+                        className="size-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      Right-drag to look · Wheel/pinch to zoom
+                    </p>
                   </div>
                 </div>
                 <dl
                   className="mt-2 hidden grid-cols-4 gap-1 border-t border-white/15 pt-2 lg:grid"
-                  aria-label="Exploration keyboard controls"
+                  aria-label="Exploration controls"
                 >
                   {[
                     { key: 'WASD', label: 'Walk' },
@@ -4242,7 +4251,8 @@ export default function FocusApp({
                       and landmark component has its own reveal threshold. Pip
                       walks to the next site, braces each material, works the
                       trowel, and carries tiny blocks into place. Explore with
-                      WASD or the on-screen controls.
+                      WASD or the on-screen controls. Right-drag to orbit, use
+                      the wheel to zoom, or drag and pinch on a touch screen.
                     </p>
                   </div>
                   <Button
