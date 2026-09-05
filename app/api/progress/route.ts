@@ -1,10 +1,14 @@
 import { getCurrentUser } from '@/app/auth';
+import {
+  mergeGuestProgressStates,
+  normalizeGuestProgressState,
+} from '@/components/guest-progress';
 import { normalizeWorldSystemState } from '@/components/world-systems';
 import { getD1 } from '@/db';
+import { mergeGuestWorldImport } from '@/lib/focus-persistence';
 import {
-  currentStreakDays,
+  completionMetadata,
   normalizeSessionId,
-  parseRecentDateKey,
 } from '@/lib/progress-integrity';
 
 export const dynamic = 'force-dynamic';
@@ -32,7 +36,9 @@ const BIOMES = [
 const DEFAULT_BIOME = 'meadow';
 const DETAILS_PER_SESSION = 24;
 const MAX_WORLD_STATE_BYTES = 64 * 1024;
-const MAX_PROGRESS_INPUT_BYTES = MAX_WORLD_STATE_BYTES + 8 * 1024;
+const MAX_PROGRESS_STATE_BYTES = 64 * 1024;
+const MAX_PROGRESS_INPUT_BYTES =
+  MAX_WORLD_STATE_BYTES + MAX_PROGRESS_STATE_BYTES + 8 * 1024;
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -62,6 +68,21 @@ type ExistingSessionRow = {
   task_title: string | null;
   town_summary: string | null;
   date_key: string;
+  completed_at: string;
+};
+
+type GuestImportRow = {
+  state_json: string;
+};
+
+type GuestImportWorldRow = {
+  revision: number;
+  world_state_json: string | null;
+};
+
+type StoredWorldRow = {
+  state_json: string;
+  revision: number;
 };
 
 class RequestBodyError extends Error {
@@ -126,6 +147,17 @@ async function ensureSchema() {
         user_id TEXT PRIMARY KEY NOT NULL,
         state_json TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        revision INTEGER DEFAULT 0 NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
+      )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS guest_progress_imports (
+        user_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        state_json TEXT NOT NULL,
+        world_state_json TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, source_id),
         FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
       )`),
       db.prepare(`CREATE TRIGGER IF NOT EXISTS focus_session_progress_v1
@@ -203,30 +235,6 @@ async function ensureSchema() {
   return schemaReady;
 }
 
-function levelFromXp(xp: number) {
-  return Math.floor(Math.sqrt(Math.max(0, xp) / 400)) + 1;
-}
-
-function xpFloorForLevel(level: number) {
-  return Math.pow(Math.max(0, level - 1), 2) * 400;
-}
-
-function titleForLevel(level: number) {
-  const titles = [
-    'Hill Scout',
-    'Pathmaker',
-    'Garden Tender',
-    'Cottage Keeper',
-    'Valley Architect',
-    'Lantern Warden',
-    'Storybook Builder',
-    'Moss Master',
-    'Timekeeper',
-    'Worldsmith',
-  ];
-  return titles[Math.min(level, titles.length) - 1] ?? 'Worldsmith';
-}
-
 function parseSecrets(value: string) {
   try {
     const parsed = JSON.parse(value);
@@ -236,6 +244,103 @@ function parseSecrets(value: string) {
   } catch {
     return [];
   }
+}
+
+function parseWorldState(value: string | null | undefined) {
+  if (!value) return normalizeWorldSystemState(null);
+  try {
+    return normalizeWorldSystemState(JSON.parse(value));
+  } catch {
+    return normalizeWorldSystemState(null);
+  }
+}
+
+async function storeGuestImportWithWorld({
+  userId,
+  sourceId,
+  revision,
+  stateJson,
+  worldStateJson,
+  updatedAt,
+}: {
+  userId: string;
+  sourceId: string;
+  revision: number;
+  stateJson: string;
+  worldStateJson: string;
+  updatedAt: string;
+}) {
+  const db = getD1();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const previousImport = await db
+      .prepare(`SELECT revision, world_state_json
+        FROM guest_progress_imports WHERE user_id = ? AND source_id = ?`)
+      .bind(userId, sourceId)
+      .first<GuestImportWorldRow>();
+    const previousImportRevision = Number(previousImport?.revision) || 0;
+    if (previousImportRevision >= revision) return false;
+    const currentWorld = await db
+      .prepare('SELECT state_json, revision FROM world_state WHERE user_id = ?')
+      .bind(userId)
+      .first<StoredWorldRow>();
+    const currentWorldRevision = Number(currentWorld?.revision) || 0;
+    const nextWorld = mergeGuestWorldImport(
+      parseWorldState(previousImport?.world_state_json),
+      parseWorldState(worldStateJson),
+      parseWorldState(currentWorld?.state_json),
+    );
+    const nextWorldJson = JSON.stringify(nextWorld);
+    const nextWorldRevision = currentWorldRevision + 1;
+    const results = await db.batch([
+      db
+        .prepare(`INSERT INTO world_state
+          (user_id, state_json, updated_at, revision)
+          SELECT ?, ?, ?, ?
+          WHERE COALESCE((SELECT revision FROM guest_progress_imports
+            WHERE user_id = ? AND source_id = ?), 0) = ?
+          ON CONFLICT(user_id) DO UPDATE SET
+            state_json = excluded.state_json,
+            updated_at = excluded.updated_at,
+            revision = excluded.revision
+          WHERE world_state.revision = ?
+            AND COALESCE((SELECT revision FROM guest_progress_imports
+              WHERE user_id = ? AND source_id = ?), 0) = ?`)
+        .bind(
+          userId,
+          nextWorldJson,
+          updatedAt,
+          nextWorldRevision,
+          userId,
+          sourceId,
+          previousImportRevision,
+          currentWorldRevision,
+          userId,
+          sourceId,
+          previousImportRevision,
+        ),
+      db
+        .prepare(`INSERT INTO guest_progress_imports
+          (user_id, source_id, revision, state_json, world_state_json, updated_at)
+          SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1
+          ON CONFLICT(user_id, source_id) DO UPDATE SET
+            revision = excluded.revision,
+            state_json = excluded.state_json,
+            world_state_json = excluded.world_state_json,
+            updated_at = excluded.updated_at
+          WHERE guest_progress_imports.revision = ? AND changes() = 1`)
+        .bind(
+          userId,
+          sourceId,
+          revision,
+          stateJson,
+          worldStateJson,
+          updatedAt,
+          previousImportRevision,
+        ),
+    ]);
+    if (results[0]?.meta.changes && results[1]?.meta.changes) return true;
+  }
+  throw new Error('Guest world import conflicted too many times.');
 }
 
 function isBiome(value: unknown): value is Biome {
@@ -344,7 +449,7 @@ async function dashboard(
     .all<{ date_key: string; sessions: number; minutes: number }>();
   const recentResult = await db
     .prepare(`SELECT id, biome, task_title, town_summary, date_key, focus_minutes, xp_earned, completed_at
-    FROM focus_sessions WHERE user_id = ? ORDER BY completed_at DESC LIMIT 8`)
+    FROM focus_sessions WHERE user_id = ? ORDER BY completed_at DESC LIMIT 60`)
     .bind(user.userId)
     .all<{
       id: string;
@@ -366,6 +471,12 @@ async function dashboard(
       minutes: number;
       details: number;
     }>();
+  const guestImportResult = await db
+    .prepare(
+      'SELECT state_json FROM guest_progress_imports WHERE user_id = ? ORDER BY source_id',
+    )
+    .bind(user.userId)
+    .all<GuestImportRow>();
 
   const biomes = Object.fromEntries(
     BIOMES.map((biome) => [biome, { sessions: 0, minutes: 0, details: 0 }]),
@@ -379,35 +490,37 @@ async function dashboard(
     };
   }
 
-  const level = levelFromXp(player.xp);
-  const currentFloor = xpFloorForLevel(level);
-  const nextFloor = xpFloorForLevel(level + 1);
-  return {
-    account: { email: user.email, displayName: user.displayName },
-    profile: {
-      xp: player.xp,
-      level,
-      title: titleForLevel(level),
-      xpIntoLevel: player.xp - currentFloor,
-      xpForNextLevel: nextFloor - currentFloor,
-      streakDays: currentStreakDays(
-        player.last_session_date,
-        player.streak_days,
-      ),
-      longestStreak: player.longest_streak,
-      totalSessions: player.total_sessions,
-      totalMinutes: player.total_minutes,
-      totalDetails: player.total_details,
-      secretsFound: parseSecrets(player.secrets_found),
-      unlockedDetails: Math.min(
-        96,
-        8 + (level - 1) * 6 + Math.floor(player.total_sessions / 3),
-      ),
-      chapter: Math.floor((level - 1) / 3) + 1,
+  const guestImports = (guestImportResult.results ?? []).flatMap((row) => {
+    try {
+      return [normalizeGuestProgressState(JSON.parse(row.state_json))];
+    } catch {
+      return [];
+    }
+  });
+  const combined = mergeGuestProgressStates([
+    {
+      profile: {
+        xp: player.xp,
+        longestStreak: player.longest_streak,
+        secretsFound: parseSecrets(player.secrets_found),
+      },
+      activity: activityResult.results ?? [],
+      biomes,
+      recent: recentResult.results ?? [],
+      recentSessionIds: (recentResult.results ?? []).map(({ id }) => id),
     },
-    activity: activityResult.results ?? [],
-    recent: recentResult.results ?? [],
-    biomes,
+    ...guestImports,
+  ]);
+  return {
+    account: {
+      userId: user.userId,
+      email: user.email,
+      displayName: user.displayName,
+    },
+    profile: combined.profile,
+    activity: combined.activity,
+    recent: combined.recent,
+    biomes: combined.biomes,
     award: award ?? null,
   };
 }
@@ -493,6 +606,76 @@ export async function POST(request: Request) {
 
   try {
     const db = getD1();
+    if (body.kind === 'guest_import') {
+      const sourceId =
+        typeof body.sourceId === 'string' ? body.sourceId.trim() : '';
+      const revision = Number(body.revision);
+      if (
+        !/^[a-z0-9][a-z0-9:_-]{0,79}$/i.test(sourceId) ||
+        !Number.isSafeInteger(revision) ||
+        revision < 1 ||
+        !isRecord(body.state)
+      ) {
+        return Response.json(
+          { error: 'Invalid guest progress import.' },
+          { status: 400, headers: NO_STORE_HEADERS },
+        );
+      }
+      const normalizedState = normalizeGuestProgressState(body.state);
+      const stateJson = JSON.stringify(normalizedState);
+      let worldStateJson: string | null = null;
+      if (body.worldState !== undefined) {
+        if (!isRecord(body.worldState)) {
+          return Response.json(
+            { error: 'Guest world state must be a JSON object.' },
+            { status: 400, headers: NO_STORE_HEADERS },
+          );
+        }
+        worldStateJson = JSON.stringify(
+          normalizeWorldSystemState(body.worldState),
+        );
+      }
+      if (
+        encoder.encode(stateJson).byteLength > MAX_PROGRESS_STATE_BYTES ||
+        encoder.encode(worldStateJson ?? '').byteLength > MAX_WORLD_STATE_BYTES
+      ) {
+        return Response.json(
+          { error: 'Guest progress or world state is too large to import.' },
+          { status: 413, headers: NO_STORE_HEADERS },
+        );
+      }
+      const updatedAt = new Date().toISOString();
+      const applied = worldStateJson
+        ? await storeGuestImportWithWorld({
+            userId: user.userId,
+            sourceId,
+            revision,
+            stateJson,
+            worldStateJson,
+            updatedAt,
+          })
+        : (
+            await db
+              .prepare(`INSERT INTO guest_progress_imports
+                (user_id, source_id, revision, state_json, world_state_json, updated_at)
+                VALUES (?, ?, ?, ?, NULL, ?)
+                ON CONFLICT(user_id, source_id) DO UPDATE SET
+                  revision = excluded.revision,
+                  state_json = excluded.state_json,
+                  updated_at = excluded.updated_at
+                WHERE excluded.revision > guest_progress_imports.revision`)
+              .bind(user.userId, sourceId, revision, stateJson, updatedAt)
+              .run()
+          ).meta.changes > 0;
+      return Response.json(
+        {
+          ...(await dashboard(user)),
+          sync: { kind: 'guest_import', applied },
+        },
+        { headers: NO_STORE_HEADERS },
+      );
+    }
+
     if (body.kind === 'secret') {
       const secretId = typeof body.secretId === 'string' ? body.secretId : '';
       if (!SECRET_IDS.includes(secretId))
@@ -529,7 +712,10 @@ export async function POST(request: Request) {
     }
 
     const sessionId = normalizeSessionId(body.sessionId);
-    const dateKey = parseRecentDateKey(body.dateKey);
+    const hasExplicitCompletedAt = body.completedAt !== undefined;
+    const completion = completionMetadata(body.dateKey, body.completedAt);
+    const dateKey = completion?.dateKey ?? '';
+    const completedAt = completion?.completedAt ?? '';
     const durationSeconds = body.durationSeconds;
     const mode = body.mode === 'focus' ? 'focus' : '';
     const biome = body.biome === undefined ? DEFAULT_BIOME : body.biome;
@@ -555,7 +741,6 @@ export async function POST(request: Request) {
         { error: 'Unknown biome.' },
         { status: 400, headers: NO_STORE_HEADERS },
       );
-    let worldStateJson: string | null = null;
     if (body.worldState !== undefined) {
       if (!isRecord(body.worldState)) {
         return Response.json(
@@ -591,7 +776,7 @@ export async function POST(request: Request) {
           { status: 409, headers: NO_STORE_HEADERS },
         );
       }
-      worldStateJson = JSON.stringify(normalizedWorldState);
+      const worldStateJson = JSON.stringify(normalizedWorldState);
       if (encoder.encode(worldStateJson).byteLength > MAX_WORLD_STATE_BYTES) {
         return Response.json(
           { error: 'Normalized world state is too large to save.' },
@@ -601,7 +786,6 @@ export async function POST(request: Request) {
     }
     const focusMinutes = Math.max(1, Math.round(durationSeconds / 60));
     const xpEarned = Math.min(1600, focusMinutes * 12 + 50);
-    const completedAt = new Date().toISOString();
 
     const insertSession = db
       .prepare(`INSERT INTO focus_sessions
@@ -620,28 +804,13 @@ export async function POST(request: Request) {
         dateKey,
         completedAt,
       );
-    const result = worldStateJson
-      ? (
-          await db.batch([
-            insertSession,
-            db
-              .prepare(`INSERT INTO world_state (user_id, state_json, updated_at)
-            SELECT ?, ?, ?
-            WHERE changes() = 1
-            ON CONFLICT(user_id) DO UPDATE SET
-              state_json = excluded.state_json,
-              updated_at = excluded.updated_at
-            WHERE world_state.updated_at <= excluded.updated_at`)
-              .bind(user.userId, worldStateJson, completedAt),
-          ])
-        )[0]
-      : await insertSession.run();
+    const result = await insertSession.run();
 
     if (!result) throw new Error('Session update did not return a result.');
 
     if (!result.meta.changes) {
       const existing = await db
-        .prepare(`SELECT user_id, duration_seconds, biome, task_title, town_summary, date_key
+        .prepare(`SELECT user_id, duration_seconds, biome, task_title, town_summary, date_key, completed_at
         FROM focus_sessions WHERE id = ?`)
         .bind(sessionId)
         .first<ExistingSessionRow>();
@@ -660,7 +829,8 @@ export async function POST(request: Request) {
         existing.biome !== biome ||
         existing.task_title !== taskTitle ||
         existing.town_summary !== townSummary ||
-        existing.date_key !== dateKey
+        existing.date_key !== dateKey ||
+        (hasExplicitCompletedAt && existing.completed_at !== completedAt)
       ) {
         return Response.json(
           {

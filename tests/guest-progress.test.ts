@@ -100,9 +100,42 @@ void test('guest normalization bounds malformed and long-running browser state',
     }).state;
   }
 
-  assert.equal(state.recent.length, 8);
-  assert.equal(state.recentSessionIds.length, 64);
+  assert.equal(state.recent.length, 60);
+  assert.equal(state.recentSessionIds.length, 80);
   assert.equal(state.profile.streakDays, 1);
   assert.equal(state.profile.secretsFound.includes('<unsafe>'), false);
   assert.ok(Buffer.byteLength(JSON.stringify(state), 'utf8') < 64 * 1024);
+});
+
+void test('independent guest browser snapshots merge without mutating totals', async () => {
+  const { mergeGuestProgressStates } =
+    await import('../components/guest-progress');
+  const coastal = advanceGuestProgressAfterSession(
+    createDefaultGuestProgressState(),
+    {
+      sessionId: 'coastal-browser-session',
+      biome: 'coastal',
+      dateKey: '2026-08-28',
+      durationSeconds: 25 * 60,
+    },
+  ).state;
+  const alpine = advanceGuestProgressAfterSession(
+    createDefaultGuestProgressState(),
+    {
+      sessionId: 'alpine-browser-session',
+      biome: 'alpine',
+      dateKey: '2026-08-29',
+      durationSeconds: 15 * 60,
+    },
+  ).state;
+  const merged = mergeGuestProgressStates([coastal, alpine]);
+
+  assert.equal(merged.profile.totalSessions, 2);
+  assert.equal(merged.profile.totalMinutes, 40);
+  assert.equal(merged.biomes.coastal.sessions, 1);
+  assert.equal(merged.biomes.alpine.sessions, 1);
+  assert.deepEqual(merged.recent.map(({ id }) => id).sort(), [
+    'alpine-browser-session',
+    'coastal-browser-session',
+  ]);
 });

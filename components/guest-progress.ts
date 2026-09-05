@@ -72,8 +72,8 @@ const MAX_MINUTES = 10_000_000;
 const MAX_XP = 100_000_000;
 const MAX_DETAILS = 10_000_000;
 const ACTIVITY_CAP = 370;
-const RECENT_CAP = 8;
-const RECENT_SESSION_ID_CAP = 64;
+const RECENT_CAP = 60;
+const RECENT_SESSION_ID_CAP = 256;
 const SECRET_CAP = 32;
 
 function clampInteger(value: unknown, minimum: number, maximum: number) {
@@ -387,6 +387,105 @@ export function normalizeGuestProgressState(
       candidate.recentSessionIds,
       recent,
     ),
+  };
+}
+
+/**
+ * Combines independent guest-browser snapshots without mutating either input.
+ * A server can store one latest snapshot per browser source, then recompute this
+ * aggregate safely whenever that source retries or sends a newer revision.
+ */
+export function mergeGuestProgressStates(
+  values: readonly unknown[],
+): GuestProgressState {
+  if (values.length === 0) return createDefaultGuestProgressState();
+  const states = values.map((value) => normalizeGuestProgressState(value));
+  const biomes = emptyGuestBiomeProgress();
+  const activityByDate = new Map<string, GuestActivityDay>();
+  const secretsFound = new Set<string>();
+  const recentById = new Map<string, GuestRecentSession>();
+  const recentSessionIds: string[] = [];
+  let xp = 0;
+  let longestStreak = 0;
+
+  for (const state of states) {
+    xp = Math.min(MAX_XP, xp + state.profile.xp);
+    longestStreak = Math.max(longestStreak, state.profile.longestStreak);
+    for (const biome of BIOME_IDS) {
+      biomes[biome] = {
+        sessions: clampInteger(
+          biomes[biome].sessions + state.biomes[biome].sessions,
+          0,
+          MAX_COUNT,
+        ),
+        minutes: clampInteger(
+          biomes[biome].minutes + state.biomes[biome].minutes,
+          0,
+          MAX_MINUTES,
+        ),
+        details: clampInteger(
+          biomes[biome].details + state.biomes[biome].details,
+          0,
+          MAX_DETAILS,
+        ),
+      };
+    }
+    for (const day of state.activity) {
+      const current = activityByDate.get(day.date_key);
+      activityByDate.set(day.date_key, {
+        date_key: day.date_key,
+        sessions: clampInteger(
+          (current?.sessions ?? 0) + day.sessions,
+          0,
+          MAX_COUNT,
+        ),
+        minutes: clampInteger(
+          (current?.minutes ?? 0) + day.minutes,
+          0,
+          MAX_MINUTES,
+        ),
+      });
+    }
+    for (const secretId of state.profile.secretsFound) {
+      if (secretsFound.size < SECRET_CAP) secretsFound.add(secretId);
+    }
+    for (const recent of state.recent) {
+      const current = recentById.get(recent.id);
+      if (!current || recent.completed_at > current.completed_at) {
+        recentById.set(recent.id, recent);
+      }
+    }
+    for (const sessionId of state.recentSessionIds) {
+      const currentIndex = recentSessionIds.indexOf(sessionId);
+      if (currentIndex >= 0) recentSessionIds.splice(currentIndex, 1);
+      recentSessionIds.push(sessionId);
+    }
+  }
+
+  const activity = [...activityByDate.values()]
+    .sort((left, right) => left.date_key.localeCompare(right.date_key))
+    .slice(-ACTIVITY_CAP);
+  const totals = totalsFromBiomes(biomes);
+  const streaks = streaksFromActivity(activity);
+  return {
+    version: 1,
+    profile: createProfile(
+      xp,
+      totals,
+      {
+        current: streaks.current,
+        longest: Math.max(longestStreak, streaks.longest),
+      },
+      [...secretsFound],
+    ),
+    activity,
+    biomes,
+    recent: [...recentById.values()]
+      .sort((left, right) =>
+        right.completed_at.localeCompare(left.completed_at),
+      )
+      .slice(0, RECENT_CAP),
+    recentSessionIds: recentSessionIds.slice(-RECENT_SESSION_ID_CAP),
   };
 }
 

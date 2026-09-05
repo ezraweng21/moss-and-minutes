@@ -1,4 +1,5 @@
 import { getCurrentUser } from '@/app/auth';
+import { normalizeGuestProgressState } from '@/components/guest-progress';
 import { advanceLivingTownAfterSession } from '@/components/living-town';
 import {
   normalizeWorldSystemState,
@@ -6,10 +7,16 @@ import {
 } from '@/components/world-systems';
 import { BIOME_BY_ID, type BiomeId } from '@/components/world-config';
 import { getD1 } from '@/db';
+import {
+  resolveWorldMutationState,
+  WorldRebaseConflictError,
+} from '@/lib/focus-persistence';
+import { normalizeSessionId } from '@/lib/progress-integrity';
 
 export const dynamic = 'force-dynamic';
 
-const MAX_INPUT_BYTES = 64 * 1024;
+const MAX_WORLD_STATE_BYTES = 64 * 1024;
+const MAX_WORLD_REQUEST_BYTES = MAX_WORLD_STATE_BYTES * 2 + 8 * 1024;
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -17,7 +24,15 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 type AuthenticatedUser = NonNullable<
   Awaited<ReturnType<typeof getCurrentUser>>
 >;
-type WorldStateRow = { state_json: string; updated_at: string };
+type WorldStateRow = {
+  state_json: string;
+  updated_at: string;
+  revision: number;
+};
+type WorldMutationRow = {
+  revision: number;
+  desired_state_json: string;
+};
 type RecoverableSessionRow = {
   id: string;
   biome: string;
@@ -70,6 +85,7 @@ async function ensureSchema() {
       user_id TEXT PRIMARY KEY NOT NULL,
       state_json TEXT NOT NULL,
       updated_at TEXT NOT NULL,
+      revision INTEGER DEFAULT 0 NOT NULL,
       FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
     )`),
       db.prepare(`CREATE TABLE IF NOT EXISTS focus_sessions (
@@ -85,6 +101,25 @@ async function ensureSchema() {
       town_summary TEXT,
       date_key TEXT NOT NULL,
       completed_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
+    )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS guest_progress_imports (
+      user_id TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      state_json TEXT NOT NULL,
+      world_state_json TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, source_id),
+      FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
+    )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS world_mutations (
+      user_id TEXT NOT NULL,
+      mutation_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      desired_state_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, mutation_id),
       FOREIGN KEY (user_id) REFERENCES players(user_id) ON DELETE CASCADE
     )`),
     ])
@@ -150,7 +185,38 @@ async function findUnrecognizedSessionIds(
     .bind(userId, ...sessionIds)
     .all<{ id: string }>();
   const known = new Set((result.results ?? []).map((row) => row.id));
+  for (const imported of await guestImportedTownSessions(userId)) {
+    known.add(imported.id);
+  }
   return sessionIds.filter((id) => !known.has(id) && !previouslySaved.has(id));
+}
+
+async function guestImportedTownSessions(userId: string) {
+  const result = await getD1()
+    .prepare('SELECT state_json FROM guest_progress_imports WHERE user_id = ?')
+    .bind(userId)
+    .all<{ state_json: string }>();
+  const byId = new Map<string, RecoverableSessionRow>();
+  for (const row of result.results ?? []) {
+    try {
+      const state = normalizeGuestProgressState(JSON.parse(row.state_json));
+      for (const session of state.recent) {
+        const current = byId.get(session.id);
+        if (!current || session.completed_at > current.completed_at) {
+          byId.set(session.id, {
+            id: session.id,
+            biome: session.biome,
+            focus_minutes: session.focus_minutes,
+            task_title: session.task_title,
+            completed_at: session.completed_at,
+          });
+        }
+      }
+    } catch {
+      // Ignore only the malformed import; valid browser sources still recover.
+    }
+  }
+  return [...byId.values()];
 }
 
 async function recoverMissingTownSessions(
@@ -169,9 +235,22 @@ async function recoverMissingTownSessions(
       ORDER BY completed_at ASC, id ASC`)
     .bind(userId)
     .all<RecoverableSessionRow>();
+  const recoverable = [
+    ...(result.results ?? []),
+    ...(await guestImportedTownSessions(userId)),
+  ]
+    .filter(
+      (row, index, rows) =>
+        rows.findIndex((candidate) => candidate.id === row.id) === index,
+    )
+    .sort(
+      (left, right) =>
+        left.completed_at.localeCompare(right.completed_at) ||
+        left.id.localeCompare(right.id),
+    );
   let state = value;
   let recoveredSessions = 0;
-  for (const row of result.results ?? []) {
+  for (const row of recoverable) {
     if (
       state.livingTown.recentSessionIds.includes(row.id) ||
       !Object.hasOwn(BIOME_BY_ID, row.biome)
@@ -198,11 +277,8 @@ async function readBoundJson(request: Request): Promise<unknown> {
     if (!Number.isFinite(bytes) || bytes < 0) {
       throw new RequestBodyError('Invalid Content-Length header.');
     }
-    if (bytes > MAX_INPUT_BYTES) {
-      throw new RequestBodyError(
-        'World state is too large. Keep the request under 64 KB.',
-        413,
-      );
+    if (bytes > MAX_WORLD_REQUEST_BYTES) {
+      throw new RequestBodyError('World state request is too large.', 413);
     }
   }
 
@@ -216,12 +292,9 @@ async function readBoundJson(request: Request): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       byteLength += value.byteLength;
-      if (byteLength > MAX_INPUT_BYTES) {
+      if (byteLength > MAX_WORLD_REQUEST_BYTES) {
         await reader.cancel();
-        throw new RequestBodyError(
-          'World state is too large. Keep the request under 64 KB.',
-          413,
-        );
+        throw new RequestBodyError('World state request is too large.', 413);
       }
       chunks.push(value);
     }
@@ -266,18 +339,21 @@ export async function GET(request: Request) {
     await ensurePlayer(user);
     const row = await getD1()
       .prepare(
-        'SELECT state_json, updated_at FROM world_state WHERE user_id = ?',
+        'SELECT state_json, updated_at, revision FROM world_state WHERE user_id = ?',
       )
       .bind(user.userId)
       .first<WorldStateRow>();
+    const storedState = parseStoredState(row?.state_json);
     const recovered = await recoverMissingTownSessions(
       user.userId,
-      parseStoredState(row?.state_json),
+      storedState,
     );
     return Response.json(
       {
         state: recovered.state,
+        baseState: storedState,
         savedAt: row?.updated_at ?? null,
+        revision: Number(row?.revision) || 0,
         recoveredSessions: recovered.recoveredSessions,
       },
       { headers: NO_STORE_HEADERS },
@@ -342,9 +418,32 @@ export async function PUT(request: Request) {
     );
   }
 
+  const baseRevision = Number(body.baseRevision ?? 0);
+  if (
+    !Number.isSafeInteger(baseRevision) ||
+    baseRevision < 0 ||
+    baseRevision > 1_000_000_000 ||
+    !isRecord(body.baseState)
+  ) {
+    return Response.json(
+      { error: 'A valid world base revision and base state are required.' },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
+  }
+  const mutationId = normalizeSessionId(body.mutationId);
+  if (!mutationId) {
+    return Response.json(
+      { error: 'A valid world mutation identifier is required.' },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
+  }
+
   const state = normalizeWorldSystemState(body.state);
-  const canonicalJson = JSON.stringify(state);
-  if (encoder.encode(canonicalJson).byteLength > MAX_INPUT_BYTES) {
+  const baseState = normalizeWorldSystemState(body.baseState);
+  if (
+    encoder.encode(JSON.stringify(state)).byteLength > MAX_WORLD_STATE_BYTES ||
+    encoder.encode(JSON.stringify(baseState)).byteLength > MAX_WORLD_STATE_BYTES
+  ) {
     return Response.json(
       { error: 'Normalized world state is too large to save.' },
       { status: 413, headers: NO_STORE_HEADERS },
@@ -369,16 +468,174 @@ export async function PUT(request: Request) {
         { status: 409, headers: NO_STORE_HEADERS },
       );
     }
-    const updatedAt = new Date().toISOString();
-    await getD1()
-      .prepare(`INSERT INTO world_state (user_id, state_json, updated_at)
-      VALUES (?, ?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET
-        state_json = excluded.state_json,
-        updated_at = excluded.updated_at`)
-      .bind(user.userId, canonicalJson, updatedAt)
-      .run();
-    return Response.json({ state }, { headers: NO_STORE_HEADERS });
+    const requestedJson = JSON.stringify(state);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const appliedMutation = await getD1()
+        .prepare(`SELECT revision, desired_state_json FROM world_mutations
+          WHERE user_id = ? AND mutation_id = ?`)
+        .bind(user.userId, mutationId)
+        .first<WorldMutationRow>();
+      const currentRow = await getD1()
+        .prepare(
+          'SELECT state_json, updated_at, revision FROM world_state WHERE user_id = ?',
+        )
+        .bind(user.userId)
+        .first<WorldStateRow>();
+      const currentRevision = Number(currentRow?.revision) || 0;
+      const currentState = parseStoredState(currentRow?.state_json);
+      const appliedDesired = appliedMutation
+        ? parseStoredState(appliedMutation.desired_state_json)
+        : null;
+      const appliedDesiredJson = appliedDesired
+        ? JSON.stringify(appliedDesired)
+        : null;
+      if (appliedDesiredJson === requestedJson) {
+        return Response.json(
+          {
+            state: currentState,
+            revision: currentRevision,
+            merged: false,
+            idempotent: true,
+            mutationId,
+          },
+          { headers: NO_STORE_HEADERS },
+        );
+      }
+      let nextState: WorldSystemState;
+      let merged = false;
+      try {
+        const resolution = resolveWorldMutationState({
+          baseState,
+          desiredState: state,
+          remoteState: currentState,
+          baseRevision,
+          remoteRevision: currentRevision,
+          ...(appliedDesired ? { appliedDesiredState: appliedDesired } : {}),
+        });
+        nextState = resolution.state;
+        merged = resolution.merged;
+      } catch (error) {
+        if (error instanceof WorldRebaseConflictError) {
+          return Response.json(
+            {
+              error:
+                'The same town action was completed somewhere else. Reload the saved world before making another change.',
+              code: 'world_semantic_conflict',
+              retryable: false,
+              state: currentState,
+              revision: currentRevision,
+            },
+            { status: 409, headers: NO_STORE_HEADERS },
+          );
+        }
+        throw error;
+      }
+      const canonicalJson = JSON.stringify(nextState);
+      if (encoder.encode(canonicalJson).byteLength > MAX_WORLD_STATE_BYTES) {
+        return Response.json(
+          { error: 'Merged world state is too large to save.' },
+          { status: 413, headers: NO_STORE_HEADERS },
+        );
+      }
+      const nextRevision = currentRevision + 1;
+      const updatedAt = new Date().toISOString();
+      const worldMutation = appliedMutation
+        ? getD1()
+            .prepare(`UPDATE world_state
+              SET state_json = ?, updated_at = ?, revision = ?
+              WHERE user_id = ? AND revision = ?
+                AND EXISTS (SELECT 1 FROM world_mutations
+                  WHERE user_id = ? AND mutation_id = ?
+                    AND revision = ? AND desired_state_json = ?)`)
+            .bind(
+              canonicalJson,
+              updatedAt,
+              nextRevision,
+              user.userId,
+              currentRevision,
+              user.userId,
+              mutationId,
+              appliedMutation.revision,
+              appliedMutation.desired_state_json,
+            )
+        : currentRow
+          ? getD1()
+              .prepare(`UPDATE world_state
+                SET state_json = ?, updated_at = ?, revision = ?
+                WHERE user_id = ? AND revision = ?
+                  AND NOT EXISTS (SELECT 1 FROM world_mutations
+                    WHERE user_id = ? AND mutation_id = ?)`)
+              .bind(
+                canonicalJson,
+                updatedAt,
+                nextRevision,
+                user.userId,
+                currentRevision,
+                user.userId,
+                mutationId,
+              )
+          : getD1()
+              .prepare(`INSERT INTO world_state
+                (user_id, state_json, updated_at, revision)
+                SELECT ?, ?, ?, ?
+                WHERE NOT EXISTS (SELECT 1 FROM world_mutations
+                  WHERE user_id = ? AND mutation_id = ?)
+                ON CONFLICT(user_id) DO NOTHING`)
+              .bind(
+                user.userId,
+                canonicalJson,
+                updatedAt,
+                nextRevision,
+                user.userId,
+                mutationId,
+              );
+      const mutationLedger = appliedMutation
+        ? getD1()
+            .prepare(`UPDATE world_mutations
+              SET revision = ?, desired_state_json = ?
+              WHERE user_id = ? AND mutation_id = ?
+                AND revision = ? AND desired_state_json = ?
+                AND changes() = 1`)
+            .bind(
+              nextRevision,
+              requestedJson,
+              user.userId,
+              mutationId,
+              appliedMutation.revision,
+              appliedMutation.desired_state_json,
+            )
+        : getD1()
+            .prepare(`INSERT INTO world_mutations
+              (user_id, mutation_id, revision, desired_state_json, created_at)
+              SELECT ?, ?, ?, ?, ? WHERE changes() = 1
+              ON CONFLICT(user_id, mutation_id) DO NOTHING`)
+            .bind(
+              user.userId,
+              mutationId,
+              nextRevision,
+              requestedJson,
+              updatedAt,
+            );
+      const results = await getD1().batch([worldMutation, mutationLedger]);
+      if (!results[0]?.meta.changes || !results[1]?.meta.changes) continue;
+      return Response.json(
+        {
+          state: nextState,
+          revision: nextRevision,
+          merged,
+          mutationId,
+        },
+        { headers: NO_STORE_HEADERS },
+      );
+    }
+    return Response.json(
+      {
+        error: 'Your world changed on another device. Please retry the save.',
+        code: 'world_revision_conflict',
+        retryable: true,
+      },
+      { status: 409, headers: NO_STORE_HEADERS },
+    );
   } catch (error) {
     console.error('Unable to save world state.', error);
     return Response.json(

@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  completionMetadata,
   currentStreakDays,
   normalizeSessionId,
+  parseCompletionDateKey,
+  parseHistoricalCompletion,
   parseRecentDateKey,
 } from '../lib/progress-integrity';
 
@@ -15,6 +18,49 @@ void test('session identifiers are stable, bounded, and control-character free',
   assert.equal(normalizeSessionId('\nunsafe'), '');
   assert.equal(normalizeSessionId(`a${'b'.repeat(80)}`), '');
   assert.equal(normalizeSessionId(null), '');
+});
+
+void test('durable completion metadata accepts long offline retries without accepting forged dates', () => {
+  const delayed = new Date(NOW.getTime() - 46 * 86_400_000);
+  const multiYear = new Date(NOW.getTime() - 3 * 365 * 86_400_000);
+  assert.equal(
+    parseHistoricalCompletion(delayed.toISOString(), NOW),
+    delayed.toISOString(),
+  );
+  assert.equal(
+    parseHistoricalCompletion(multiYear.toISOString(), NOW),
+    multiYear.toISOString(),
+  );
+  assert.equal(
+    parseHistoricalCompletion(
+      new Date(NOW.getTime() - 10 * 365 * 86_400_000 - 1).toISOString(),
+      NOW,
+    ),
+    '',
+  );
+  assert.equal(
+    parseHistoricalCompletion(
+      new Date(NOW.getTime() + 5 * 60_000 + 1).toISOString(),
+      NOW,
+    ),
+    '',
+  );
+});
+
+void test('completion date keys follow the captured timestamp and legacy queues recover deterministically', () => {
+  const completedAt = '2026-06-15T00:30:00.000Z';
+  assert.equal(parseCompletionDateKey('2026-06-15', completedAt), '2026-06-15');
+  assert.equal(parseCompletionDateKey('2026-06-14', completedAt), '2026-06-14');
+  assert.equal(parseCompletionDateKey('2026-06-16', completedAt), '2026-06-16');
+  assert.equal(parseCompletionDateKey('2026-06-13', completedAt), '');
+  assert.deepEqual(completionMetadata('2026-06-15', completedAt, NOW), {
+    dateKey: '2026-06-15',
+    completedAt,
+  });
+  assert.deepEqual(completionMetadata('2026-06-15', undefined, NOW), {
+    dateKey: '2026-06-15',
+    completedAt: '2026-06-15T12:00:00.000Z',
+  });
 });
 
 void test('focus dates are real calendar dates close to completion time', () => {

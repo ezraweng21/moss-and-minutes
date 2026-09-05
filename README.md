@@ -6,9 +6,9 @@ Moss & Minutes is a focus timer that grows one detailed, explorable storybook co
 - Source hosting: designed for a private GitHub repository
 - World: one connected, bounded continent roughly 440 metres across
 - Exploration: responsive desktop and touch controls, walk/run movement, first person, and a living day/night cycle
-- Living systems: persistent town projects, resources, residents and bonds, quests, ecology, festivals, seasons, wildlife, transit, decorating, photo mode, build replay, and optional local spirits
-- Persistence: Cloudflare D1 for signed-in accounts; a full local yearbook, XP profile, recent memories, and world state in browser `localStorage` for guests
-- Authentication: private Google OpenID Connect flow, once configured
+- Living systems: persistent town projects, resources, neighborhood blueprints, Continental Works, resident commissions, expeditions, discovery hotspots, ecology, festivals, seasons, wildlife, transit, decorating, photo mode, build replay, and optional local spirits
+- Persistence: Cloudflare D1 for signed-in accounts; a full local yearbook, XP profile, recent memories, and world state in browser `localStorage` for guests; automatic guest import and an offline retry outbox protect completed work
+- Authentication: private Google OpenID Connect flow, configured on the production Worker
 
 The repository can be private while the Worker URL remains reachable on the web. Repository privacy does not make the website itself private. The current application limits saved accounts with `ALLOWED_EMAILS`; use Cloudflare Access as an additional front-door login if the entire page must be hidden from the public.
 
@@ -20,7 +20,7 @@ The interface has been polished for narrow phones through wide desktop screens. 
 
 A real timer session advances only the selected district. Each district has an independent twelve-chapter visual construction arc, for 120 visual chapters across the continent. Session and minute totals continue to accumulate after a district reaches chapter twelve, while its visual construction remains complete.
 
-The visual chapter and the Living Town simulation advance together but describe different scales. The chapter reveals fine-grained 3D construction; the simulation turns focused minutes into materials, project work, resident bonds, ecological recovery, quest progress, and a dated town chronicle. Each of the ten districts has five long-form civic projects, three named residents, and three authored quests, giving the connected continent 50 project stages, 30 residents, and 30 quest lines.
+The visual chapter and the Living Town simulation advance together but describe different scales. The chapter reveals fine-grained 3D construction; the simulation turns focused minutes into materials, project work, resident bonds, ecological recovery, quest progress, neighborhood micro-pieces, expedition fragments, and a dated town chronicle. Each of the ten districts has five long-form civic projects, three neighborhood branches, three named residents, three authored quests, two discovery hotspots, and one expedition chain. Five larger Continental Works connect pairs of biomes.
 
 During a timer:
 
@@ -30,6 +30,8 @@ During a timer:
 - Completing a real session saves 24 chapter actions, focused minutes, XP, streak activity, yearbook activity, and one visual chapter for the selected district.
 
 The timer includes 5, 15, 25, and 45 minute presets plus a custom range of 1–180 minutes.
+
+An unobtrusive four-step first-run guide explains timers, Pip's construction, exploration controls, and saving. The Focus Observatory adds editable daily and weekly targets, 7-day/30-day/year views, period-over-period trends, personal records, session search, biome filters, and CSV/JSON export without expanding the default page layout.
 
 ### Preview modes
 
@@ -72,10 +74,22 @@ Press `T` to open the Living Town console. It has six responsive sections—Town
 - **Fifty staged civic projects:** every biome town progresses through five authored stages with its own work target, story, and unlock list. A session contributes work in proportion to its focused minutes; several stages can finish in one unusually long session without skipping their chronicle entries.
 - **Thirty residents and relationships:** each town has three named residents with a role, home, arrival stage, daily conversation, and persistent bond XP. Walk near a rendered resident and press `E`, or talk from the Neighbors section. One bond reward can be earned per resident per calendar day.
 - **Thirty quests:** session, minute, settlement, ecology, and relationship goals can be pinned, tracked, completed, and claimed for materials. The selected focus task appears on the quest board and is attached to the completed session's town memory.
+- **Thirty neighborhood blueprints:** choose one of three authored development branches in every district, spend real stored materials once, and watch Pip record one named micro-piece per later focus session.
+- **Five Continental Works:** cross-biome routes and civic works unlock after neighborhood progress, consume shared stores, and advance only from their participating districts.
+- **Ten resident commissions:** accepted requests track sessions, minutes, or neighborhood completion and pay their material and collection rewards exactly once.
+- **Ten expeditions and twenty hotspots:** expeditions reveal one map fragment per session and finish with a permanent atlas micro-landmark; hotspots provide short interior or landmark interactions with a bounded first-visit reward.
 - **Ecology and events:** flora, fauna, and harmony improve gradually rather than appearing all at once. A deterministic four-day world event or festival highlights one biome and grants a clear session bonus there.
 - **Chronicle:** the most recent 48 project completions, focus sessions, conversations, and claimed quests form a readable local history. Duplicate session IDs are ignored so a retried save does not build twice.
 
 Living Town state is bounded and normalized before it is saved. Signed-in state syncs through D1; guest state remains in this browser. Town resources cap at 9,999, and old or malformed saves are safely filled with the current ten-town defaults.
+
+The expansion console names every queued micro-piece and Pip's next job. The same durable expansion state now drives pooled, low-poly 3D construction around its biome: neighborhood pieces fill a deterministic district site one at a time, Continental Works grow along their cross-biome route, completed landmark rewards appear in the landscape, and visited hotspots gain ground markers. The newest piece rises into place with a short build animation; reduced-motion mode reveals it immediately.
+
+### Adaptive rendering and terrain streaming
+
+The **More session tools** menu includes Auto, High, and Saver world-quality profiles. Auto chooses a starting profile from device memory, CPU, display density, reduced-motion, and data-saver signals, then adjusts WebGL pixel ratio from measured frame rate. The profiles also tune terrain resolution, ecology density, particles, labels, update cadence, and progressive build pacing.
+
+Terrain and procedural ecology now stream in a bounded ring around Pip and the camera instead of eventually retaining the complete 19 × 19 terrain grid. A camera/Pip corridor and synchronous 3 × 3 safety floor avoid holes during walking and transit; a larger hysteresis ring prevents boundary thrash, and unloaded chunk geometry is disposed. Authored buildings and district landmarks remain stable.
 
 Press `P` to open the responsive World Systems console. The systems are intentionally bounded and deterministic so they remain smooth, saveable, and understandable rather than behaving like an unrestricted voxel editor.
 
@@ -161,13 +175,22 @@ Cloudflare D1 stores:
 - Independent `{ sessions, minutes, details }` totals for `meadow`, `alpine`, `autumn`, `coastal`, `moonlit`, `coral`, `volcanic`, `desert`, `marsh`, and `crystal`
 - Private world-system state: season, remembered weather, wildlife sightings, decorations, and the local Co-Focus preference
 - Persistent Living Town state: resources, 50 project stages, resident bonds, quests, ecology, recent session IDs, and the 48-entry chronicle
+- Persistent expansion state: chosen neighborhoods, Continental Works, commissions, hotspot visits, expedition fragments, and collection unlocks
+- One imported guest progress/world snapshot per browser source and monotonic revision. World import is additive: it can add earned resources and richer town progress, but cannot replace signed-in settings or propagate guest decoration removals.
+- A permanent per-account world-mutation ledger, used to make lost-response retries exactly once and to evolve one pending offline mutation without replaying its earlier resource delta
 - Hashed login sessions keyed to Google's stable subject identifier
 
-The `/api/progress` dashboard response always zero-fills all ten district records. A completed session sends its selected `biome`; older clients that omit it remain compatible and are recorded as `meadow`. An idempotent session insert triggers atomic XP, level, streak, total, and per-biome updates. The post-session Living Town snapshot is normalized, size-bounded, and committed in the same D1 batch, so the town and yearbook cannot split during an ordinary interrupted save.
+The `/api/progress` dashboard response always zero-fills all ten district records. A completed session sends its selected `biome`, actual `completedAt`, and stable session ID; older queued clients without a timestamp recover a deterministic historical timestamp from their date key. An idempotent session insert triggers atomic XP, level, streak, total, and per-biome updates. Living Town then syncs through the revisioned world endpoint. Missing session-built town work is reconstructed from immutable session rows before another world edit is sent.
 
 ### Guests
 
-The timer, atlas, previews, first-person exploration, per-district chapters, Living Town, seasons, sightings, and decorations work without signing in. A guest's district totals, XP and level, streak activity, 365-day yearbook, discoveries, eight recent focus memories, and world-system state are saved in that browser's `localStorage`. Older biome-only guest saves migrate into the complete local profile automatically. Guest sessions and discoveries are idempotent and size-bounded, but they do not sync across browsers or devices; clearing site data removes them.
+The timer, atlas, previews, first-person exploration, per-district chapters, Living Town, seasons, sightings, and decorations work without signing in. A guest's district totals, XP and level, streak activity, 365-day yearbook, discoveries, sixty recent focus memories, and world-system state are saved in that browser's `localStorage`. Older biome-only guest saves migrate into the complete local profile automatically. Guest sessions and discoveries are idempotent and size-bounded. When that browser later signs in, its eligible snapshot is imported with a stable source ID and monotonic revision; repeated or stale retries cannot duplicate it. Guest state still does not independently sync across browsers, and clearing site data removes the local copy.
+
+Running and paused real timers persist under an exact guest/account scope with their stable session ID, duration, selected biome, intention, district-session baseline, remaining time, and wall-clock deadline. A timer started by one account cannot restore or finish under another. A reload restores the timer; an expired timer waits for account progress and world hydration before performing its idempotent completion once.
+
+Signed session, discovery, and guest-import writes enter an account-scoped local retry outbox when the network is unavailable and flush after reconnection, reload, or returning to the tab. Routine overflow keeps 96 direct session records and folds only never-attempted older entries into a cumulative, idempotent browser checkpoint. A request that may already have reached D1 is never compacted: it remains an exact-session-ID retry, even if that temporarily exceeds the normal bound. There is no 45-day expiry or silent age-based deletion.
+
+Signed world edits are written to a scoped local pending mutation before network sync. The API compares world revisions, rebases resource deltas over concurrent earnings, retains monotonic session-derived progress, rejects ambiguous duplicate purchases, and records each mutation ID permanently. A lost response therefore cannot charge or reward the same world action twice. If an account world cannot be loaded and no known pending base exists, manual world actions stay locked instead of editing a disposable default snapshot.
 
 ## Local development
 
@@ -207,6 +230,8 @@ The configured database is bound as `DB` in `wrangler.jsonc`. The tables are:
 - `focus_sessions`: immutable completed-session records
 - `biome_progress`: per-user biome totals, with composite primary key `(user_id, biome)`
 - `world_state`: normalized private JSON for persistent living-world systems
+- `guest_progress_imports`: latest bounded guest snapshot for each signed-in user and browser source
+- `world_mutations`: permanent exactly-once ledger for revisioned world mutation IDs and their latest desired snapshots
 - `oauth_flows`: short-lived OAuth state, PKCE verifier, nonce, return path, and expiry
 - `auth_sessions`: SHA-256 hashes of random login cookies plus account identity and expiry
 
@@ -225,7 +250,7 @@ npm run db:generate
 
 The progress endpoint also has additive `CREATE TABLE IF NOT EXISTS` guards so a missing application table can be initialized safely at runtime. Committed Drizzle migrations remain the canonical deployment path.
 
-Migration `0002_sturdy_daredevil.sql` adds the current `biome_progress` table without replacing existing player or session data. Migration `0003_mature_pyro.sql` adds private per-user `world_state` storage.
+Migration `0002_sturdy_daredevil.sql` adds the current `biome_progress` table without replacing existing player or session data. Migration `0003_mature_pyro.sql` adds private per-user `world_state` storage. Migration `0007_sour_baron_strucker.sql` adds world revisions, additive guest-world snapshots, and the permanent exactly-once mutation ledger; apply it after `0006` before deploying this build.
 
 ## Google OAuth setup
 
@@ -247,9 +272,9 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 
 If Google Cloud redirects the account to an MFA-enablement page, two-step verification must be enabled on that Google account before the OAuth client can be finished.
 
-The scheme, hostname, port, and callback path must match exactly. The production UI deliberately shows **Google setup pending** when either secret is absent, instead of presenting a broken sign-in button. At the time of this README update, Google sign-in on the live Worker is still pending credential setup; guest mode remains usable.
+The scheme, hostname, port, and callback path must match exactly. The production Worker currently has its Google client credentials stored as Worker secrets and presents **Sign in with Google**. Other deployments deliberately show **Google setup pending** when either secret is absent, instead of presenting a broken sign-in button.
 
-`ALLOWED_EMAILS` and `SESSION_TTL_DAYS` are non-secret Worker variables. The current allowlist defaults to `ezraweng21@gmail.com`; multiple addresses are comma-separated. A literal `*` accepts any verified Google email and is not recommended for a private deployment. Removing an email from the allowlist invalidates access on its next request.
+`ALLOWED_EMAILS` and `SESSION_TTL_DAYS` are non-secret Worker variables. This deployment explicitly sets `ALLOWED_EMAILS` to `ezraweng21@gmail.com` in `wrangler.jsonc`; multiple addresses are comma-separated. A missing or blank allowlist denies every account, while a literal `*` accepts any verified Google email and is not recommended for a private deployment. Removing an email from the allowlist invalidates access on its next request. Sign-in and sign-out are same-origin `POST` actions rather than navigable `GET` links.
 
 Raw login-cookie values never enter D1. Only a SHA-256 token hash is stored. OAuth flow records expire after ten minutes and are consumed with `DELETE ... RETURNING` to prevent replay.
 
@@ -308,12 +333,12 @@ npm run deploy              # build and deploy to Cloudflare Workers
 - Seeds vary deterministic terrain and placements across the whole continent, but custom seeds are not separate save slots and are not currently persisted as independent worlds.
 - The twelve-chapter cap applies independently to each district's visual construction progress. Account totals continue beyond twelve sessions in a district.
 - Signed-in progress depends on D1 and correctly configured Google OAuth. Guest progress is local to one browser and is not a substitute for account sync.
-- Guest progress is not automatically merged into an account after Google sign-in yet. Add an explicit, reviewable guest-to-account import before enabling OAuth for regular use.
-- A running or paused timer survives background-tab throttling accurately, but an accidental full page reload still resets that unfinished timer. Active-session recovery and offline completion retry are high-priority reliability upgrades.
-- Signed-in world snapshots are protected against duplicate session IDs and older requests arriving late. Two different active tabs or devices can still begin from the same snapshot and complete different sessions; until world-state revision merging is added, use one active focus timer per account at a time.
-- WebGL and a reasonably modern GPU/browser are required. Dense ecology, shadows, weather particles, and antialiasing are capped on smaller screens, but low-end devices may still need the **Quiet** density setting.
+- Guest progress imports automatically after Google sign-in, but the import is intentionally additive: signing back out does not turn the browser into a complete offline copy of every later account session.
+- Completed signed-in sessions are idempotent, retained for long offline retries, and recoverable into Living Town if a world write omits one. Concurrent world edits use revisioned delta rebasing rather than a general CRDT: independent earnings and spending converge, while an ambiguous duplicate purchase is retained as an explicit conflict instead of being applied twice.
+- WebGL and a reasonably modern GPU/browser are required. Auto streams nearby terrain and adapts render resolution, while Saver reduces detail further; extremely old integrated GPUs can still need Saver plus the **Quiet** ecology setting.
 - Residents now have persistent bonds, daily conversations, authored homes, stage-based arrivals, and quest relationships. They do not yet have free-form branching dialogue, personal inventories, autonomous household economies, or a fully simulated social network. Transit follows four fixed routes rather than a general routing network.
 - Decorating is limited to safe fixed plots and six prop families. It is not freeform terrain editing, arbitrary building placement, or a town editor.
+- Neighborhood, commission, hotspot, Continental Work, and expedition progress is fully persisted and mechanically affects resources and collection unlocks. Active projects, cross-biome works, completed landmarks, and visited hotspots also appear as bounded, pooled 3D forms. These are stylized modular visualizations of project progress, not bespoke explorable interiors for every named micro-piece.
 - Co-Focus spirits are explicitly local simulated ambience. There is no real-time presence, friends list, chat, shared world, competitive multiplayer, combat, or remote player tracking.
 
 These boundaries are intentional for the current version: they keep every visible construction component deterministic, smooth, inspectable, and deployable as a normal website while leaving clear room for additional interiors and deeper world simulation later.

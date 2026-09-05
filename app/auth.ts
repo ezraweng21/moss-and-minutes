@@ -1,5 +1,9 @@
 import { env } from 'cloudflare:workers';
 import { cookies } from 'next/headers';
+import {
+  isEmailAllowedByConfig,
+  isSameOriginMutation,
+} from '@/app/auth-security';
 import { ensureAuthSchema } from '@/db/auth-schema';
 import { getD1 } from '@/db';
 
@@ -53,11 +57,12 @@ type GoogleJwk = JsonWebKey & {
 
 const SESSION_COOKIE = 'moss_session';
 const OAUTH_STATE_COOKIE = 'moss_oauth_state';
-const GOOGLE_AUTHORIZATION_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_AUTHORIZATION_ENDPOINT =
+  'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const GOOGLE_JWKS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
 const OAUTH_FLOW_TTL_SECONDS = 10 * 60;
-const DEFAULT_ALLOWED_EMAIL = 'ezraweng21@gmail.com';
+const MAX_PENDING_OAUTH_FLOWS = 24;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -72,10 +77,14 @@ export function googleSignOutPath(returnTo = '/'): string {
 }
 
 export function isGoogleAuthConfigured(): boolean {
-  return Boolean(env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim());
+  return Boolean(
+    env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim(),
+  );
 }
 
-export async function getCurrentUser(request?: Request): Promise<AuthUser | null> {
+export async function getCurrentUser(
+  request?: Request,
+): Promise<AuthUser | null> {
   const rawToken = request
     ? readCookie(request.headers.get('cookie'), SESSION_COOKIE)
     : (await cookies()).get(SESSION_COOKIE)?.value;
@@ -100,12 +109,15 @@ export async function getCurrentUser(request?: Request): Promise<AuthUser | null
 }
 
 export async function beginGoogleOAuth(request: Request): Promise<Response> {
+  const origin = appOrigin(request);
+  if (!isSameOriginMutation(request, origin)) return rejectedMutationResponse();
   requireGoogleConfiguration();
   await ensureAuthSchema();
 
   const requestUrl = new URL(request.url);
-  const origin = appOrigin(request);
-  const returnTo = safeRelativeReturnPath(requestUrl.searchParams.get('return_to') ?? '/');
+  const returnTo = safeRelativeReturnPath(
+    requestUrl.searchParams.get('return_to') ?? '/',
+  );
   const state = randomBase64Url(32);
   const verifier = randomBase64Url(64);
   const nonce = randomBase64Url(32);
@@ -116,9 +128,14 @@ export async function beginGoogleOAuth(request: Request): Promise<Response> {
   const db = getD1();
 
   await db.batch([
-    db.prepare('DELETE FROM oauth_flows WHERE expires_at <= ?').bind(now.toISOString()),
-    db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').bind(now.toISOString()),
-    db.prepare(`INSERT INTO oauth_flows
+    db
+      .prepare('DELETE FROM oauth_flows WHERE expires_at <= ?')
+      .bind(now.toISOString()),
+    db
+      .prepare('DELETE FROM auth_sessions WHERE expires_at <= ?')
+      .bind(now.toISOString()),
+    db
+      .prepare(`INSERT INTO oauth_flows
       (state_hash, code_verifier, nonce, return_to, created_at, expires_at)
       VALUES (?, ?, ?, ?, ?, ?)`)
       .bind(
@@ -129,6 +146,12 @@ export async function beginGoogleOAuth(request: Request): Promise<Response> {
         now.toISOString(),
         expiresAt.toISOString(),
       ),
+    db.prepare(`DELETE FROM oauth_flows
+      WHERE state_hash NOT IN (
+        SELECT state_hash FROM oauth_flows
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT ${MAX_PENDING_OAUTH_FLOWS}
+      )`),
   ]);
 
   const callbackUrl = new URL('/auth/google/callback', origin).toString();
@@ -144,7 +167,7 @@ export async function beginGoogleOAuth(request: Request): Promise<Response> {
   googleUrl.searchParams.set('prompt', 'select_account');
   googleUrl.searchParams.set('access_type', 'online');
 
-  const response = redirectResponse(googleUrl.toString(), 302);
+  const response = redirectResponse(googleUrl.toString(), 303);
   response.headers.append(
     'Set-Cookie',
     serializeCookie(OAUTH_STATE_COOKIE, state, {
@@ -159,7 +182,8 @@ export async function beginGoogleOAuth(request: Request): Promise<Response> {
 export async function completeGoogleOAuth(request: Request): Promise<Response> {
   const requestUrl = new URL(request.url);
   const state = requestUrl.searchParams.get('state') ?? '';
-  const stateCookie = readCookie(request.headers.get('cookie'), OAUTH_STATE_COOKIE) ?? '';
+  const stateCookie =
+    readCookie(request.headers.get('cookie'), OAUTH_STATE_COOKIE) ?? '';
   const origin = appOrigin(request);
 
   if (!state || !stateCookie || !constantTimeEqual(state, stateCookie)) {
@@ -167,7 +191,11 @@ export async function completeGoogleOAuth(request: Request): Promise<Response> {
   }
 
   const issuer = requestUrl.searchParams.get('iss');
-  if (issuer && issuer !== 'https://accounts.google.com' && issuer !== 'accounts.google.com') {
+  if (
+    issuer &&
+    issuer !== 'https://accounts.google.com' &&
+    issuer !== 'accounts.google.com'
+  ) {
     return authFailureRedirect(origin, request, 'invalid_issuer');
   }
 
@@ -205,10 +233,13 @@ export async function completeGoogleOAuth(request: Request): Promise<Response> {
     });
 
     if (!tokenResponse.ok) {
-      throw new Error(`Google token exchange failed with status ${tokenResponse.status}.`);
+      throw new Error(
+        `Google token exchange failed with status ${tokenResponse.status}.`,
+      );
     }
     const tokenBody = (await tokenResponse.json()) as GoogleTokenResponse;
-    if (!tokenBody.id_token) throw new Error('Google did not return an ID token.');
+    if (!tokenBody.id_token)
+      throw new Error('Google did not return an ID token.');
 
     const identity = await verifyGoogleIdToken(
       tokenBody.id_token,
@@ -243,7 +274,10 @@ export async function completeGoogleOAuth(request: Request): Promise<Response> {
 
     const destination = new URL(safeRelativeReturnPath(flow.return_to), origin);
     const response = redirectResponse(destination.toString(), 303);
-    response.headers.append('Set-Cookie', clearCookie(OAUTH_STATE_COOKIE, request));
+    response.headers.append(
+      'Set-Cookie',
+      clearCookie(OAUTH_STATE_COOKIE, request),
+    );
     response.headers.append(
       'Set-Cookie',
       serializeCookie(SESSION_COOKIE, sessionToken, {
@@ -260,6 +294,9 @@ export async function completeGoogleOAuth(request: Request): Promise<Response> {
 }
 
 export async function endSession(request: Request): Promise<Response> {
+  if (!isSameOriginMutation(request, appOrigin(request))) {
+    return rejectedMutationResponse();
+  }
   await ensureAuthSchema();
   const token = readCookie(request.headers.get('cookie'), SESSION_COOKIE);
   if (token) {
@@ -270,10 +307,18 @@ export async function endSession(request: Request): Promise<Response> {
   }
 
   const requestUrl = new URL(request.url);
-  const returnTo = safeRelativeReturnPath(requestUrl.searchParams.get('return_to') ?? '/');
-  const response = redirectResponse(new URL(returnTo, appOrigin(request)).toString(), 303);
+  const returnTo = safeRelativeReturnPath(
+    requestUrl.searchParams.get('return_to') ?? '/',
+  );
+  const response = redirectResponse(
+    new URL(returnTo, appOrigin(request)).toString(),
+    303,
+  );
   response.headers.append('Set-Cookie', clearCookie(SESSION_COOKIE, request));
-  response.headers.append('Set-Cookie', clearCookie(OAUTH_STATE_COOKIE, request));
+  response.headers.append(
+    'Set-Cookie',
+    clearCookie(OAUTH_STATE_COOKIE, request),
+  );
   response.headers.set('Cache-Control', 'no-store');
   return response;
 }
@@ -288,10 +333,16 @@ async function verifyGoogleIdToken(
 
   const header = parseJwtPart<GoogleIdTokenHeader>(parts[0]);
   const claims = parseJwtPart<GoogleIdTokenClaims>(parts[1]);
-  if (header.alg !== 'RS256' || !header.kid) throw new Error('Unsupported Google ID token.');
+  if (header.alg !== 'RS256' || !header.kid)
+    throw new Error('Unsupported Google ID token.');
 
-  let key = (await googleJwks()).find((candidate) => candidate.kid === header.kid);
-  if (!key) key = (await googleJwks(true)).find((candidate) => candidate.kid === header.kid);
+  let key = (await googleJwks()).find(
+    (candidate) => candidate.kid === header.kid,
+  );
+  if (!key)
+    key = (await googleJwks(true)).find(
+      (candidate) => candidate.kid === header.kid,
+    );
   if (!key) throw new Error('Google signing key was not found.');
 
   const cryptoKey = await crypto.subtle.importKey(
@@ -307,19 +358,26 @@ async function verifyGoogleIdToken(
     base64UrlToBytes(parts[2]),
     encoder.encode(`${parts[0]}.${parts[1]}`),
   );
-  if (!validSignature) throw new Error('Google ID token signature was invalid.');
+  if (!validSignature)
+    throw new Error('Google ID token signature was invalid.');
 
   const now = Math.floor(Date.now() / 1000);
-  if (claims.iss !== 'https://accounts.google.com' && claims.iss !== 'accounts.google.com') {
+  if (
+    claims.iss !== 'https://accounts.google.com' &&
+    claims.iss !== 'accounts.google.com'
+  ) {
     throw new Error('Google ID token issuer was invalid.');
   }
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!audiences.includes(clientId)) throw new Error('Google ID token audience was invalid.');
+  if (!audiences.includes(clientId))
+    throw new Error('Google ID token audience was invalid.');
   if (audiences.length > 1 && claims.azp !== clientId) {
     throw new Error('Google ID token authorized party was invalid.');
   }
-  if (!claims.exp || claims.exp < now - 30) throw new Error('Google ID token expired.');
-  if (!claims.iat || claims.iat > now + 300) throw new Error('Google ID token issue time was invalid.');
+  if (!claims.exp || claims.exp < now - 30)
+    throw new Error('Google ID token expired.');
+  if (!claims.iat || claims.iat > now + 300)
+    throw new Error('Google ID token issue time was invalid.');
   if (!claims.nonce || !constantTimeEqual(claims.nonce, expectedNonce)) {
     throw new Error('Google ID token nonce was invalid.');
   }
@@ -327,17 +385,25 @@ async function verifyGoogleIdToken(
     throw new Error('Google account did not provide a verified identity.');
   }
 
-  return { sub: claims.sub, email: claims.email, name: claims.name?.trim() || null };
+  return {
+    sub: claims.sub,
+    email: claims.email,
+    name: claims.name?.trim() || null,
+  };
 }
 
 async function googleJwks(forceRefresh = false): Promise<GoogleJwk[]> {
-  if (!forceRefresh && jwksCache && jwksCache.expiresAt > Date.now()) return jwksCache.keys;
+  if (!forceRefresh && jwksCache && jwksCache.expiresAt > Date.now())
+    return jwksCache.keys;
 
   const response = await fetch(GOOGLE_JWKS_ENDPOINT, {
     headers: { Accept: 'application/json' },
     cf: { cacheTtl: 3600, cacheEverything: true },
   });
-  if (!response.ok) throw new Error(`Google signing keys failed with status ${response.status}.`);
+  if (!response.ok)
+    throw new Error(
+      `Google signing keys failed with status ${response.status}.`,
+    );
   const body = (await response.json()) as { keys?: GoogleJwk[] };
   if (!Array.isArray(body.keys) || body.keys.length === 0) {
     throw new Error('Google signing keys were unavailable.');
@@ -354,22 +420,21 @@ async function googleJwks(forceRefresh = false): Promise<GoogleJwk[]> {
 
 function requireGoogleConfiguration() {
   if (!isGoogleAuthConfigured()) {
-    throw new Error('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured.');
+    throw new Error(
+      'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured.',
+    );
   }
 }
 
 function isEmailAllowed(email: string): boolean {
-  const configured = env.ALLOWED_EMAILS?.trim() || DEFAULT_ALLOWED_EMAIL;
-  const allowed = configured
-    .split(',')
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean);
-  return allowed.includes('*') || allowed.includes(email.trim().toLowerCase());
+  return isEmailAllowedByConfig(email, env.ALLOWED_EMAILS);
 }
 
 function sessionTtlSeconds(): number {
   const days = Number(env.SESSION_TTL_DAYS ?? 30);
-  const safeDays = Number.isFinite(days) ? Math.max(1, Math.min(90, Math.floor(days))) : 30;
+  const safeDays = Number.isFinite(days)
+    ? Math.max(1, Math.min(90, Math.floor(days)))
+    : 30;
   return safeDays * 24 * 60 * 60;
 }
 
@@ -384,13 +449,27 @@ function appOrigin(request: Request): string {
   return new URL(request.url).origin;
 }
 
-function authFailureRedirect(origin: string, request: Request, code: string): Response {
+function authFailureRedirect(
+  origin: string,
+  request: Request,
+  code: string,
+): Response {
   const url = new URL('/', origin);
   url.searchParams.set('auth_error', code);
   const response = redirectResponse(url.toString(), 303);
-  response.headers.append('Set-Cookie', clearCookie(OAUTH_STATE_COOKIE, request));
+  response.headers.append(
+    'Set-Cookie',
+    clearCookie(OAUTH_STATE_COOKIE, request),
+  );
   response.headers.set('Cache-Control', 'no-store');
   return response;
+}
+
+function rejectedMutationResponse(): Response {
+  return Response.json(
+    { error: 'This request must come from the Moss & Minutes page.' },
+    { status: 403, headers: { 'Cache-Control': 'no-store' } },
+  );
 }
 
 function safeRelativeReturnPath(value: string): string {
@@ -455,14 +534,21 @@ async function sha256Base64Url(value: string): Promise<string> {
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
 }
 
 function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
-  const base64 = value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
+  const base64 = value
+    .replace(/-/g, '+')
+    .replace(/_/g, '/')
+    .padEnd(Math.ceil(value.length / 4) * 4, '=');
   const binary = atob(base64);
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  for (let index = 0; index < binary.length; index += 1)
+    bytes[index] = binary.charCodeAt(index);
   return bytes;
 }
 

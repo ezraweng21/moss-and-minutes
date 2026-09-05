@@ -2,7 +2,17 @@ import { beginGoogleOAuth } from '@/app/auth';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: Request) {
+export function GET() {
+  return Response.json(
+    { error: 'Use POST to start Google sign-in.' },
+    {
+      status: 405,
+      headers: { Allow: 'POST', 'Cache-Control': 'no-store' },
+    },
+  );
+}
+
+export async function POST(request: Request) {
   try {
     return await beginGoogleOAuth(request);
   } catch (error) {

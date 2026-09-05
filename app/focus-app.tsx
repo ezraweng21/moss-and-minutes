@@ -55,6 +55,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { AtlasMap } from '@/components/atlas-map';
+import { FirstRunGuide } from '@/components/first-run-guide';
 import type { PipActivity } from '@/components/infinite-world';
 import {
   advanceGuestProgressAfterSession,
@@ -64,16 +65,26 @@ import {
   type GuestProgressState,
 } from '@/components/guest-progress';
 import { LivingTownPanel, type TownTab } from '@/components/living-town-panel';
+import { ProgressObservatory } from '@/components/progress-observatory';
 import {
+  acceptTownCommission,
   advanceLivingTownAfterSession,
   ALL_TOWN_RESIDENTS,
+  claimTownCommission,
   claimTownQuest,
+  getLivingTownVisualState,
   getTownSettlementState,
   LIVING_TOWNS,
   pinTownQuest,
+  startContinentalWork,
+  startTownBlueprint,
+  startTownExpedition,
   talkToResident,
   TOWN_RESOURCES,
+  visitTownHotspot,
+  type LivingTownActionResult,
   type LivingTownAdvanceResult,
+  type LivingTownState,
 } from '@/components/living-town';
 import { WorldSystemsPanel } from '@/components/world-systems-panel';
 import {
@@ -84,6 +95,12 @@ import {
   type BiomeId,
   type WorldConfig,
 } from '@/components/world-config';
+import {
+  normalizeWorldQualityMode,
+  WORLD_QUALITY_OPTIONS,
+  WORLD_QUALITY_STORAGE_KEY,
+  type WorldQualityMode,
+} from '@/components/world-performance';
 import {
   createDefaultWorldSystemState,
   DECORATIONS,
@@ -96,6 +113,29 @@ import {
   type TransitId,
   type WorldSystemState,
 } from '@/components/world-systems';
+import {
+  ACTIVE_TIMER_STORAGE_KEY,
+  createPendingWorldMutation,
+  enqueueProgressMutation,
+  GUEST_IMPORT_REVISION_STORAGE_KEY,
+  GUEST_IMPORT_SOURCE_STORAGE_KEY,
+  guestImportRevision,
+  isProgressMutationPending,
+  markProgressMutationAttempt,
+  markProgressMutationSynced,
+  markWorldMutationAttempt,
+  mergeRecoveredWorldWithPending,
+  normalizePendingWorldMutation,
+  normalizeProgressOutbox,
+  persistenceScopeForUser,
+  PROGRESS_OUTBOX_STORAGE_KEY,
+  removeProgressMutation,
+  resolveActiveTimerSnapshot,
+  scopedPersistenceStorageKey,
+  WORLD_OUTBOX_STORAGE_KEY,
+  type PendingWorldMutation,
+  type ProgressOutboxItem,
+} from '@/lib/focus-persistence';
 
 const InfiniteWorld = lazy(() =>
   import('@/components/infinite-world').then((module) => ({
@@ -111,6 +151,7 @@ type BuildJob = {
 };
 
 type InitialUser = {
+  userId: string;
   email: string;
   displayName: string;
 };
@@ -1041,7 +1082,7 @@ const LEGACY_GUEST_BIOMES_STORAGE_KEY = 'moss-minutes-biome-atlas-v1';
 
 function guestDashboard(state: GuestProgressState): DashboardData {
   return {
-    account: { email: 'guest@local', displayName: 'Guest' },
+    account: { userId: 'guest', email: 'guest@local', displayName: 'Guest' },
     profile: state.profile,
     activity: state.activity,
     biomes: state.biomes,
@@ -1066,22 +1107,81 @@ function persistGuestProgress(state: GuestProgressState) {
   }
 }
 
+function persistentId(prefix: string) {
+  const suffix =
+    typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `${prefix}:${suffix}`;
+}
+
+function guestImportSourceId() {
+  try {
+    const stored = window.localStorage.getItem(GUEST_IMPORT_SOURCE_STORAGE_KEY);
+    if (stored && /^[a-z0-9][a-z0-9:_-]{0,79}$/i.test(stored)) return stored;
+    const created = persistentId('browser').slice(0, 80);
+    window.localStorage.setItem(GUEST_IMPORT_SOURCE_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return persistentId('browser').slice(0, 80);
+  }
+}
+
+function persistProgressOutbox(
+  items: ProgressOutboxItem[],
+  storageKey: string,
+) {
+  try {
+    if (items.length === 0) {
+      window.localStorage.removeItem(storageKey);
+    } else {
+      window.localStorage.setItem(storageKey, JSON.stringify(items));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearPersistedActiveTimer(storageKey: string) {
+  try {
+    window.localStorage.removeItem(storageKey);
+  } catch {
+    // An in-memory timer still works when browser storage is unavailable.
+  }
+}
+
+function persistPendingWorldMutation(
+  mutation: PendingWorldMutation | null,
+  storageKey: string,
+) {
+  try {
+    if (mutation) {
+      window.localStorage.setItem(storageKey, JSON.stringify(mutation));
+    } else {
+      window.localStorage.removeItem(storageKey);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+class ProgressSyncError extends Error {
+  retryable: boolean;
+
+  constructor(message: string, retryable: boolean) {
+    super(message);
+    this.name = 'ProgressSyncError';
+    this.retryable = retryable;
+  }
+}
+
 function localDateKey(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
-}
-
-function sessionDateLabel(value: string) {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return 'Saved session';
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year:
-      date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
-  }).format(date);
 }
 
 function buildYearDays(today = new Date()) {
@@ -1154,6 +1254,28 @@ export default function FocusApp({
   signInPath,
   signOutPath,
 }: FocusAppProps) {
+  const persistenceScope = useMemo(
+    () => persistenceScopeForUser(initialUser?.userId),
+    [initialUser?.userId],
+  );
+  const activeTimerStorageKey = useMemo(
+    () =>
+      scopedPersistenceStorageKey(ACTIVE_TIMER_STORAGE_KEY, persistenceScope),
+    [persistenceScope],
+  );
+  const progressOutboxStorageKey = useMemo(
+    () =>
+      scopedPersistenceStorageKey(
+        PROGRESS_OUTBOX_STORAGE_KEY,
+        persistenceScope,
+      ),
+    [persistenceScope],
+  );
+  const worldOutboxStorageKey = useMemo(
+    () =>
+      scopedPersistenceStorageKey(WORLD_OUTBOX_STORAGE_KEY, persistenceScope),
+    [persistenceScope],
+  );
   const [duration, setDuration] = useState(25 * 60);
   const [remaining, setRemaining] = useState(25 * 60);
   const [running, setRunning] = useState(false);
@@ -1174,6 +1296,15 @@ export default function FocusApp({
     string,
     unknown
   > | null>(null);
+  const [progressOutbox, setProgressOutbox] = useState<ProgressOutboxItem[]>(
+    [],
+  );
+  const [outboxHydrated, setOutboxHydrated] = useState(false);
+  const [guestProgressHydrated, setGuestProgressHydrated] = useState(false);
+  const [timerHydrated, setTimerHydrated] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [syncWake, setSyncWake] = useState(0);
+  const [accountProgressRevision, setAccountProgressRevision] = useState(0);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [compactAtlasOpen, setCompactAtlasOpen] = useState(false);
@@ -1182,9 +1313,10 @@ export default function FocusApp({
   const [sessionToolsOpen, setSessionToolsOpen] = useState(false);
   const [fieldNotesOpen, setFieldNotesOpen] = useState(false);
   const [sceneActionsOpen, setSceneActionsOpen] = useState(false);
+  const [worldQualityMode, setWorldQualityMode] =
+    useState<WorldQualityMode>('auto');
   const [pipActivity, setPipActivity] = useState<PipActivity>('idle');
   const [journeyGoalsOpen, setJourneyGoalsOpen] = useState(false);
-  const [journeyRecentOpen, setJourneyRecentOpen] = useState(false);
   const [journeyWorldOpen, setJourneyWorldOpen] = useState(false);
   const [currentDayKey, setCurrentDayKey] = useState(() => localDateKey());
   const [worldLabOpen, setWorldLabOpen] = useState(false);
@@ -1197,6 +1329,9 @@ export default function FocusApp({
   const [worldSystemsHydrated, setWorldSystemsHydrated] = useState(false);
   const [worldSystemsSaveEnabled, setWorldSystemsSaveEnabled] =
     useState(!initialUser);
+  const [loadedWorldScope, setLoadedWorldScope] = useState(
+    initialUser ? '' : 'guest',
+  );
   const [worldSystemToast, setWorldSystemToast] = useState<string | null>(null);
   const [worldSystemError, setWorldSystemError] = useState<string | null>(null);
   const [photoMode, setPhotoMode] = useState(false);
@@ -1230,11 +1365,183 @@ export default function FocusApp({
   });
   const [draftSeed, setDraftSeed] = useState(worldSeed);
   const endAtRef = useRef(0);
+  const activeSessionIdRef = useRef<string | null>(null);
+  const activeSessionStartedAtRef = useRef(0);
   const completionSavedRef = useRef(false);
   const sceneRef = useRef<HTMLDivElement>(null);
   const replayProgressRef = useRef<number | null>(null);
-  const pendingWorldSaveRef = useRef<WorldSystemState | null>(null);
+  const pendingWorldSaveRef = useRef<PendingWorldMutation | null>(null);
   const worldSaveInFlightRef = useRef(false);
+  const worldRevisionRef = useRef(0);
+  const worldBaseStateRef = useRef<WorldSystemState>(
+    createDefaultWorldSystemState(),
+  );
+  const acknowledgedWorldJsonRef = useRef('');
+  const progressOutboxRef = useRef<ProgressOutboxItem[]>([]);
+  const outboxFlushInFlightRef = useRef(false);
+  const outboxStorageAvailableRef = useRef(true);
+
+  const replaceProgressOutbox = useCallback(
+    (
+      update:
+        | ProgressOutboxItem[]
+        | ((current: ProgressOutboxItem[]) => ProgressOutboxItem[]),
+    ) => {
+      const next =
+        typeof update === 'function'
+          ? update(progressOutboxRef.current)
+          : update;
+      progressOutboxRef.current = next;
+      setProgressOutbox(next);
+      outboxStorageAvailableRef.current = persistProgressOutbox(
+        next,
+        progressOutboxStorageKey,
+      );
+      if (!outboxStorageAvailableRef.current) {
+        setStatsError(
+          'This browser blocked offline saving. Keep this tab open until syncing finishes.',
+        );
+      }
+      return next;
+    },
+    [progressOutboxStorageKey],
+  );
+
+  const replacePendingWorldMutation = useCallback(
+    (mutation: PendingWorldMutation | null) => {
+      pendingWorldSaveRef.current = mutation;
+      if (!persistPendingWorldMutation(mutation, worldOutboxStorageKey)) {
+        setWorldSystemError(
+          'This browser blocked offline world saving. Keep this tab open until syncing finishes.',
+        );
+      }
+      return mutation;
+    },
+    [worldOutboxStorageKey],
+  );
+
+  // The scoped persistence writer is intentionally the only reactive input.
+  /* oxlint-disable react/react-compiler */
+  const flushPendingWorldMutation = useCallback(async () => {
+    if (
+      worldSaveInFlightRef.current ||
+      !pendingWorldSaveRef.current ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    )
+      return;
+    worldSaveInFlightRef.current = true;
+    try {
+      while (pendingWorldSaveRef.current) {
+        const sent = markWorldMutationAttempt(pendingWorldSaveRef.current);
+        replacePendingWorldMutation(sent);
+        let response: Response;
+        try {
+          response = await fetch('/api/world', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              state: sent.desiredState,
+              baseState: sent.baseState,
+              baseRevision: sent.baseRevision,
+              mutationId: sent.mutationId,
+            }),
+          });
+        } catch {
+          setWorldSystemError(
+            'World changes are safe offline and will sync automatically when the connection returns.',
+          );
+          break;
+        }
+        const body = (await response.json().catch(() => ({}))) as {
+          state?: unknown;
+          revision?: unknown;
+          error?: unknown;
+          retryable?: unknown;
+          code?: unknown;
+        };
+        if (!response.ok) {
+          const message =
+            typeof body.error === 'string'
+              ? body.error
+              : 'The living world could not be synced right now.';
+          setWorldSystemError(message);
+          if (body.code === 'world_semantic_conflict') {
+            setWorldSystemsSaveEnabled(false);
+          }
+          break;
+        }
+        const savedState = normalizeWorldSystemState(body.state);
+        const savedRevision = Math.max(
+          0,
+          Math.round(Number(body.revision) || 0),
+        );
+        worldBaseStateRef.current = savedState;
+        worldRevisionRef.current = savedRevision;
+        const latest = pendingWorldSaveRef.current;
+        const sentDesiredJson = JSON.stringify(sent.desiredState);
+        if (
+          latest?.mutationId === sent.mutationId &&
+          JSON.stringify(latest.desiredState) !== sentDesiredJson
+        ) {
+          replacePendingWorldMutation({
+            ...latest,
+            baseState: savedState,
+            baseRevision: savedRevision,
+          });
+          continue;
+        }
+        replacePendingWorldMutation(null);
+        acknowledgedWorldJsonRef.current = JSON.stringify(savedState);
+        setWorldSystems((current) =>
+          JSON.stringify(current) === sentDesiredJson ? savedState : current,
+        );
+        setWorldSystemsSaveEnabled(true);
+        setWorldSystemError(null);
+      }
+    } finally {
+      worldSaveInFlightRef.current = false;
+    }
+  }, [replacePendingWorldMutation]);
+  /* oxlint-enable react/react-compiler */
+
+  const clearActiveSession = useCallback(() => {
+    activeSessionIdRef.current = null;
+    activeSessionStartedAtRef.current = 0;
+    setActiveSessionId(null);
+    clearPersistedActiveTimer(activeTimerStorageKey);
+  }, [activeTimerStorageKey]);
+
+  useEffect(() => {
+    const readSavedQuality = () => {
+      try {
+        setWorldQualityMode(
+          normalizeWorldQualityMode(
+            window.localStorage.getItem(WORLD_QUALITY_STORAGE_KEY),
+          ),
+        );
+      } catch {
+        setWorldQualityMode('auto');
+      }
+    };
+    const syncSavedQuality = (event: StorageEvent) => {
+      if (event.key === WORLD_QUALITY_STORAGE_KEY)
+        setWorldQualityMode(normalizeWorldQualityMode(event.newValue));
+    };
+    readSavedQuality();
+    window.addEventListener('storage', syncSavedQuality);
+    return () => window.removeEventListener('storage', syncSavedQuality);
+  }, []);
+
+  const chooseWorldQuality = useCallback((mode: WorldQualityMode) => {
+    setWorldQualityMode(mode);
+    try {
+      window.localStorage.setItem(WORLD_QUALITY_STORAGE_KEY, mode);
+    } catch {
+      // The selection still works for this visit when storage is unavailable.
+    }
+    const option = WORLD_QUALITY_OPTIONS.find(({ value }) => value === mode);
+    setWorldSystemToast(`World quality set to ${option?.label ?? 'Auto'}.`);
+  }, []);
 
   const openAtlas = useCallback(() => {
     setWorldLabOpen(false);
@@ -1294,6 +1601,29 @@ export default function FocusApp({
         : running
           ? 'Pause Pip before changing this session'
           : 'Reset the paused session before changing it';
+  const worldMutationReady =
+    worldSystemsHydrated &&
+    worldSystemsSaveEnabled &&
+    loadedWorldScope === persistenceScope;
+  const requireWorldMutationReady = useCallback(() => {
+    if (
+      worldSystemsHydrated &&
+      worldSystemsSaveEnabled &&
+      loadedWorldScope === persistenceScope
+    )
+      return true;
+    setWorldSystemToast(
+      worldSystemsHydrated
+        ? 'World actions are locked until your account world can be loaded safely.'
+        : 'The living-world save is still loading.',
+    );
+    return false;
+  }, [
+    loadedWorldScope,
+    persistenceScope,
+    worldSystemsHydrated,
+    worldSystemsSaveEnabled,
+  ]);
   const guestDashboardData = useMemo(
     () => guestDashboard(guestProgress),
     [guestProgress],
@@ -1334,6 +1664,10 @@ export default function FocusApp({
           getTownSettlementState(worldSystems.livingTown, id).stage,
         ]),
       ) as Record<BiomeId, number>,
+    [worldSystems.livingTown],
+  );
+  const livingTownVisualState = useMemo(
+    () => getLivingTownVisualState(worldSystems.livingTown),
     [worldSystems.livingTown],
   );
   const nearbyResident = useMemo(
@@ -1449,7 +1783,6 @@ export default function FocusApp({
   ]);
 
   useEffect(() => {
-    if (initialUser) return;
     let savedProgress: unknown = null;
     let legacyBiomes: unknown = null;
     try {
@@ -1469,27 +1802,152 @@ export default function FocusApp({
     const next = normalizeGuestProgressState(savedProgress, legacyBiomes);
     const timer = window.setTimeout(() => {
       setGuestProgress(next);
-      setFoundSecrets(next.profile.secretsFound);
+      if (!initialUser) setFoundSecrets(next.profile.secretsFound);
+      setGuestProgressHydrated(true);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [initialUser]);
 
   useEffect(() => {
+    let restored: ProgressOutboxItem[] = [];
+    try {
+      const saved = window.localStorage.getItem(progressOutboxStorageKey);
+      if (saved)
+        restored = normalizeProgressOutbox(
+          JSON.parse(saved),
+          Date.now(),
+          persistenceScope,
+          guestImportSourceId(),
+        );
+    } catch {
+      // Invalid or unavailable storage safely starts with an empty outbox.
+    }
+    progressOutboxRef.current = restored;
+    const timer = window.setTimeout(() => {
+      setProgressOutbox(restored);
+      setPendingSignedSession(
+        restored.find(({ body }) => body.kind === 'session')?.body ?? null,
+      );
+      setOutboxHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [persistenceScope, progressOutboxStorageKey]);
+
+  useEffect(() => {
+    let restored: ReturnType<typeof resolveActiveTimerSnapshot> = null;
+    try {
+      const saved = window.localStorage.getItem(activeTimerStorageKey);
+      if (saved) restored = resolveActiveTimerSnapshot(JSON.parse(saved));
+    } catch {
+      clearPersistedActiveTimer(activeTimerStorageKey);
+    }
+    const timer = window.setTimeout(() => {
+      if (restored && !restored.tourMode) {
+        activeSessionIdRef.current = restored.sessionId;
+        activeSessionStartedAtRef.current = restored.startedAt;
+        setActiveSessionId(restored.sessionId);
+        setDuration(restored.durationSeconds);
+        setRemaining(restored.remainingSeconds);
+        setFocusTask(restored.intention);
+        setSessionBaseSessions(restored.baseSessions);
+        if (restored.endAt) endAtRef.current = restored.endAt;
+        const restoredConfig = configForBiome(
+          restored.biome,
+          DEFAULT_WORLD_CONFIG,
+        );
+        setWorldConfig(restoredConfig);
+        setWorldDraft(restoredConfig);
+        if (restored.status === 'running' && restored.endAt) {
+          setRunning(true);
+        } else if (restored.status === 'completing') {
+          setRemaining(0);
+          setCompleted(true);
+          completionSavedRef.current = false;
+        }
+      } else if (restored?.tourMode) {
+        clearPersistedActiveTimer(activeTimerStorageKey);
+      }
+      setTimerHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeTimerStorageKey]);
+
+  useEffect(() => {
+    const wakeSync = () => setSyncWake((value) => value + 1);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') wakeSync();
+    };
+    window.addEventListener('online', wakeSync);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('online', wakeSync);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!timerHydrated) return;
+    if (!activeSessionId || tourMode) {
+      clearPersistedActiveTimer(activeTimerStorageKey);
+      return;
+    }
+    try {
+      window.localStorage.setItem(
+        activeTimerStorageKey,
+        JSON.stringify({
+          version: 1,
+          sessionId: activeSessionId,
+          status: completed ? 'completing' : running ? 'running' : 'paused',
+          durationSeconds: duration,
+          remainingSeconds: Math.max(0, Math.ceil(remaining)),
+          endAt: running ? endAtRef.current : null,
+          startedAt: activeSessionStartedAtRef.current,
+          biome: worldConfig.biome,
+          intention: focusTask,
+          tourMode: false,
+          baseSessions: sessionBaseSessions,
+        }),
+      );
+    } catch {
+      // The timer itself remains usable when browser persistence is blocked.
+    }
+  }, [
+    activeSessionId,
+    activeTimerStorageKey,
+    completed,
+    duration,
+    focusTask,
+    remaining,
+    running,
+    sessionBaseSessions,
+    timerHydrated,
+    tourMode,
+    worldConfig.biome,
+  ]);
+
+  useEffect(() => {
     let active = true;
+    if (initialUser && accountProgressRevision === 0) return;
     if (!initialUser) {
       const timer = window.setTimeout(() => {
         if (!active) return;
+        let nextState = createDefaultWorldSystemState();
         try {
           const saved = window.localStorage.getItem(
             'moss-minutes-world-systems-v1',
           );
-          if (saved)
-            setWorldSystems(normalizeWorldSystemState(JSON.parse(saved)));
+          if (saved) nextState = normalizeWorldSystemState(JSON.parse(saved));
         } catch {
           setWorldSystemError(
             'The saved world systems could not be read, so a fresh seasonal state was loaded.',
           );
         }
+        worldBaseStateRef.current = nextState;
+        worldRevisionRef.current = 0;
+        setLoadedWorldScope(persistenceScope);
+        acknowledgedWorldJsonRef.current = JSON.stringify(nextState);
+        pendingWorldSaveRef.current = null;
+        setWorldSystems(nextState);
         setWorldSystemsSaveEnabled(true);
         setWorldSystemsHydrated(true);
       }, 0);
@@ -1499,23 +1957,84 @@ export default function FocusApp({
       };
     }
 
+    let restoredMutation: PendingWorldMutation | null = null;
+    try {
+      const saved = window.localStorage.getItem(worldOutboxStorageKey);
+      if (saved) {
+        restoredMutation = normalizePendingWorldMutation(
+          JSON.parse(saved),
+          persistenceScope,
+        );
+      }
+    } catch {
+      persistPendingWorldMutation(null, worldOutboxStorageKey);
+    }
+    pendingWorldSaveRef.current = restoredMutation;
+
     void fetch('/api/world', { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('World systems could not be loaded.');
-        return response.json() as Promise<{ state: WorldSystemState }>;
+        return response.json() as Promise<{
+          state: WorldSystemState;
+          baseState?: WorldSystemState;
+          revision?: number;
+        }>;
       })
-      .then(({ state }) => {
+      .then(({ state, baseState, revision }) => {
         if (!active) return;
-        setWorldSystems(normalizeWorldSystemState(state));
+        const remoteState = normalizeWorldSystemState(state);
+        const remoteBaseState = normalizeWorldSystemState(baseState ?? state);
+        worldBaseStateRef.current = remoteBaseState;
+        worldRevisionRef.current = Math.max(
+          0,
+          Math.round(Number(revision) || 0),
+        );
+        setLoadedWorldScope(persistenceScope);
+        const recoveredOnRead =
+          JSON.stringify(remoteState) !== JSON.stringify(remoteBaseState);
+        const visibleState = restoredMutation
+          ? recoveredOnRead
+            ? mergeRecoveredWorldWithPending(
+                remoteState,
+                restoredMutation.desiredState,
+              )
+            : restoredMutation.desiredState
+          : remoteState;
+        if (restoredMutation && recoveredOnRead) {
+          restoredMutation = {
+            ...restoredMutation,
+            desiredState: visibleState,
+          };
+          pendingWorldSaveRef.current = restoredMutation;
+          persistPendingWorldMutation(restoredMutation, worldOutboxStorageKey);
+        }
+        acknowledgedWorldJsonRef.current = JSON.stringify(
+          restoredMutation ? visibleState : remoteBaseState,
+        );
+        setWorldSystems(visibleState);
         setWorldSystemsSaveEnabled(true);
         setWorldSystemError(null);
       })
       .catch(() => {
         if (!active) return;
-        setWorldSystemsSaveEnabled(false);
-        setWorldSystemError(
-          'Your timer still works, but the living-world settings could not be loaded. This tab will not overwrite the account save; reload when the connection is available.',
-        );
+        if (restoredMutation) {
+          worldBaseStateRef.current = restoredMutation.baseState;
+          worldRevisionRef.current = restoredMutation.baseRevision;
+          setLoadedWorldScope(persistenceScope);
+          acknowledgedWorldJsonRef.current = JSON.stringify(
+            restoredMutation.desiredState,
+          );
+          setWorldSystems(restoredMutation.desiredState);
+          setWorldSystemsSaveEnabled(true);
+          setWorldSystemError(
+            'Showing world changes saved offline. They will sync when the connection returns.',
+          );
+        } else {
+          setWorldSystemsSaveEnabled(false);
+          setWorldSystemError(
+            'Your timer still works, but the living world could not be loaded. World actions are locked so this tab cannot overwrite your account save.',
+          );
+        }
       })
       .finally(() => {
         if (active) setWorldSystemsHydrated(true);
@@ -1523,58 +2042,74 @@ export default function FocusApp({
     return () => {
       active = false;
     };
-  }, [initialUser]);
+  }, [
+    accountProgressRevision,
+    initialUser,
+    persistenceScope,
+    worldOutboxStorageKey,
+  ]);
 
   useEffect(() => {
-    if (!worldSystemsHydrated || !worldSystemsSaveEnabled) return;
-    if (initialUser && (sessionSaveInFlight || pendingSignedSession)) return;
-    const timer = window.setTimeout(() => {
-      if (!initialUser) {
-        try {
-          window.localStorage.setItem(
-            'moss-minutes-world-systems-v1',
-            JSON.stringify(worldSystems),
-          );
-        } catch {
-          setWorldSystemError(
-            'This browser blocked local saving. Keep this tab open to retain world-system changes.',
-          );
-        }
-        return;
+    if (!worldSystemsHydrated) return;
+    if (!initialUser) {
+      try {
+        window.localStorage.setItem(
+          'moss-minutes-world-systems-v1',
+          JSON.stringify(worldSystems),
+        );
+        worldBaseStateRef.current = worldSystems;
+        acknowledgedWorldJsonRef.current = JSON.stringify(worldSystems);
+      } catch {
+        window.setTimeout(
+          () =>
+            setWorldSystemError(
+              'This browser blocked local saving. Keep this tab open to retain world-system changes.',
+            ),
+          0,
+        );
       }
-      pendingWorldSaveRef.current = worldSystems;
-      const flushLatestWorldSave = async () => {
-        if (worldSaveInFlightRef.current) return;
-        worldSaveInFlightRef.current = true;
-        try {
-          while (pendingWorldSaveRef.current) {
-            const next = pendingWorldSaveRef.current;
-            pendingWorldSaveRef.current = null;
-            const response = await fetch('/api/world', {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ state: next }),
-            });
-            if (!response.ok)
-              throw new Error('World systems could not be saved.');
-            setWorldSystemError(null);
-          }
-        } catch {
-          setWorldSystemError(
-            'The living-world settings could not be synced. Keep this tab open and try another change after checking your connection.',
-          );
-        } finally {
-          worldSaveInFlightRef.current = false;
-          if (pendingWorldSaveRef.current) void flushLatestWorldSave();
-        }
-      };
-      void flushLatestWorldSave();
-    }, 450);
+      return;
+    }
+    if (!worldSystemsSaveEnabled) return;
+    void syncWake;
+    const desiredJson = JSON.stringify(worldSystems);
+    const existing = pendingWorldSaveRef.current;
+    if (existing) {
+      if (JSON.stringify(existing.desiredState) !== desiredJson) {
+        replacePendingWorldMutation({
+          ...existing,
+          desiredState: worldSystems,
+        });
+      }
+    } else if (desiredJson !== acknowledgedWorldJsonRef.current) {
+      replacePendingWorldMutation(
+        createPendingWorldMutation({
+          accountScope: persistenceScope,
+          baseRevision: worldRevisionRef.current,
+          baseState: worldBaseStateRef.current,
+          desiredState: worldSystems,
+          mutationId: persistentId('world'),
+        }),
+      );
+    } else {
+      return;
+    }
+    // Persist first. Session syncing only gates the network request because the
+    // world may reference a session ID that the server has not accepted yet.
+    if (sessionSaveInFlight || pendingSignedSession) return;
+    const timer = window.setTimeout(
+      () => void flushPendingWorldMutation(),
+      450,
+    );
     return () => window.clearTimeout(timer);
   }, [
+    flushPendingWorldMutation,
     initialUser,
     pendingSignedSession,
+    persistenceScope,
+    replacePendingWorldMutation,
     sessionSaveInFlight,
+    syncWake,
     worldSystems,
     worldSystemsHydrated,
     worldSystemsSaveEnabled,
@@ -1602,13 +2137,77 @@ export default function FocusApp({
   }, [replayPlaying]);
 
   useEffect(() => {
-    if (!initialUser) return;
+    if (!initialUser || !guestProgressHydrated || !outboxHydrated) return;
     let active = true;
-    void fetch('/api/progress', { cache: 'no-store' })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Progress could not be loaded.');
-        return response.json() as Promise<DashboardData>;
-      })
+    const loadAndImport = async () => {
+      const hasGuestProgress =
+        guestProgress.profile.totalSessions > 0 ||
+        guestProgress.profile.totalDetails > 0 ||
+        guestProgress.profile.secretsFound.length > 0;
+      let guestWorldState: WorldSystemState | null = null;
+      try {
+        const savedWorld = window.localStorage.getItem(
+          'moss-minutes-world-systems-v1',
+        );
+        if (savedWorld)
+          guestWorldState = normalizeWorldSystemState(JSON.parse(savedWorld));
+      } catch {
+        // A malformed guest world must not block importing valid focus history.
+      }
+      if (hasGuestProgress || guestWorldState) {
+        const sourceId = guestImportSourceId();
+        let previousRevision = 0;
+        try {
+          previousRevision = Number(
+            window.localStorage.getItem(GUEST_IMPORT_REVISION_STORAGE_KEY),
+          );
+        } catch {
+          // Wall-clock and content revision still provide a monotonic fallback.
+        }
+        const revision = guestImportRevision(guestProgress, previousRevision);
+        try {
+          window.localStorage.setItem(
+            GUEST_IMPORT_REVISION_STORAGE_KEY,
+            String(revision),
+          );
+        } catch {
+          // Import remains retry-safe through its persisted outbox body.
+        }
+        const importBody = {
+          kind: 'guest_import',
+          sourceId,
+          revision,
+          state: guestProgress,
+          ...(guestWorldState ? { worldState: guestWorldState } : {}),
+        };
+        try {
+          const response = await fetch('/api/progress', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(importBody),
+          });
+          if (!response.ok) throw new Error('Guest progress import failed.');
+          replaceProgressOutbox((current) =>
+            removeProgressMutation(current, `guest-import:${sourceId}`),
+          );
+          return response.json() as Promise<DashboardData>;
+        } catch {
+          replaceProgressOutbox((current) =>
+            enqueueProgressMutation(
+              current,
+              importBody,
+              Date.now(),
+              persistenceScope,
+              sourceId,
+            ),
+          );
+        }
+      }
+      const response = await fetch('/api/progress', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Progress could not be loaded.');
+      return response.json() as Promise<DashboardData>;
+    };
+    void loadAndImport()
       .then((data) => {
         if (!active) return;
         setDashboard(data);
@@ -1622,11 +2221,22 @@ export default function FocusApp({
             'Your timer works, but the yearbook could not be loaded yet.',
           ),
       )
-      .finally(() => active && setStatsLoading(false));
+      .finally(() => {
+        if (!active) return;
+        setStatsLoading(false);
+        setAccountProgressRevision((value) => value + 1);
+      });
     return () => {
       active = false;
     };
-  }, [initialUser]);
+  }, [
+    guestProgress,
+    guestProgressHydrated,
+    initialUser,
+    outboxHydrated,
+    persistenceScope,
+    replaceProgressOutbox,
+  ]);
 
   const postProgress = useCallback(
     async (body: Record<string, unknown>) => {
@@ -1636,7 +2246,29 @@ export default function FocusApp({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      if (!response.ok) throw new Error('Progress could not be saved.');
+      if (!response.ok) {
+        let message = 'Progress could not be saved.';
+        let retryableHint = false;
+        try {
+          const errorBody = (await response.json()) as {
+            error?: unknown;
+            retryable?: unknown;
+          };
+          if (typeof errorBody.error === 'string') message = errorBody.error;
+          retryableHint = errorBody.retryable === true;
+        } catch {
+          // The status still determines whether a later retry is safe.
+        }
+        throw new ProgressSyncError(
+          message,
+          retryableHint ||
+            response.status === 401 ||
+            response.status === 403 ||
+            response.status >= 500 ||
+            response.status === 408 ||
+            response.status === 429,
+        );
+      }
       const data = (await response.json()) as DashboardData;
       setDashboard(data);
       setFoundSecrets(data.profile.secretsFound);
@@ -1647,14 +2279,105 @@ export default function FocusApp({
     [initialUser],
   );
 
+  // The compiler cannot yet model the mutable outbox ref guarded by hydration.
+  /* oxlint-disable react/react-compiler */
+  const flushProgressOutbox = useCallback(async () => {
+    if (
+      !initialUser ||
+      !outboxHydrated ||
+      outboxFlushInFlightRef.current ||
+      progressOutboxRef.current.length === 0 ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    )
+      return;
+    outboxFlushInFlightRef.current = true;
+    try {
+      while (progressOutboxRef.current.length > 0) {
+        const item = progressOutboxRef.current.find(isProgressMutationPending);
+        if (!item) break;
+        if (item.accountScope !== persistenceScope) {
+          setStatsError(
+            'A saved update belongs to another account and was left untouched.',
+          );
+          break;
+        }
+        replaceProgressOutbox((current) =>
+          markProgressMutationAttempt(current, item.id),
+        );
+        try {
+          const data = await postProgress(item.body);
+          if (!data) return;
+          replaceProgressOutbox((current) =>
+            item.body.compactedOutbox === true
+              ? markProgressMutationSynced(current, item.id)
+              : removeProgressMutation(current, item.id),
+          );
+          if (item.body.kind === 'session') setPendingSignedSession(null);
+          if (item.body.kind === 'guest_import') {
+            setAccountProgressRevision((value) => value + 1);
+          }
+          setStatsError(null);
+        } catch (error) {
+          if (error instanceof ProgressSyncError && !error.retryable) {
+            if (
+              item.body.kind === 'session' ||
+              item.body.kind === 'guest_import'
+            ) {
+              setStatsError(
+                `${error.message} The saved update was retained for recovery.`,
+              );
+              break;
+            }
+            replaceProgressOutbox((current) =>
+              removeProgressMutation(current, item.id),
+            );
+            if (item.body.kind === 'session') setPendingSignedSession(null);
+            setStatsError(error.message);
+            continue;
+          }
+          setStatsError(
+            'Saved offline. Progress will sync automatically when the connection returns.',
+          );
+          break;
+        }
+      }
+    } finally {
+      outboxFlushInFlightRef.current = false;
+    }
+  }, [
+    initialUser,
+    outboxHydrated,
+    persistenceScope,
+    postProgress,
+    replaceProgressOutbox,
+  ]);
+  /* oxlint-enable react/react-compiler */
+
+  useEffect(() => {
+    void syncWake;
+    void flushProgressOutbox();
+  }, [flushProgressOutbox, progressOutbox, syncWake]);
+
+  // The compiler cannot currently infer the two stable local persistence callbacks.
+  // oxlint-disable-next-line react/react-compiler
   const saveCompletedSession = useCallback(async () => {
-    if (tourMode) return;
+    if (tourMode) {
+      clearActiveSession();
+      return;
+    }
     const focusMinutes = Math.max(1, Math.round(duration / 60));
-    const sessionId =
-      typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const completedAt = new Date().toISOString();
+    const sessionId = activeSessionIdRef.current ?? persistentId('session');
+    if (!activeSessionIdRef.current) {
+      activeSessionIdRef.current = sessionId;
+      activeSessionStartedAtRef.current = Date.now() - duration * 1000;
+      setActiveSessionId(sessionId);
+    }
+    const completedOn =
+      endAtRef.current > 0 && endAtRef.current <= Date.now() + 60_000
+        ? new Date(endAtRef.current)
+        : new Date();
+    const completedAt = completedOn.toISOString();
+    const completedDateKey = localDateKey(completedOn);
     const townInput = {
       biome: worldConfig.biome,
       minutes: focusMinutes,
@@ -1693,7 +2416,7 @@ export default function FocusApp({
       const guestResult = advanceGuestProgressAfterSession(guestProgress, {
         sessionId,
         biome: worldConfig.biome,
-        dateKey: localDateKey(),
+        dateKey: completedDateKey,
         durationSeconds: duration,
         detailsBuilt: jobs.length,
         completedAt,
@@ -1713,41 +2436,63 @@ export default function FocusApp({
         xp: guestResult.xpEarned,
         label: `${focusMinutes} focused minutes`,
       });
+      clearActiveSession();
       return;
     }
     const payload = {
       kind: 'session',
       sessionId,
-      dateKey: localDateKey(),
+      dateKey: completedDateKey,
+      completedAt,
       durationSeconds: duration,
       biome: worldConfig.biome,
       mode: 'focus',
       taskTitle: focusTask,
       townSummary: townResult.summary,
-      ...(worldSystemsSaveEnabled ? { worldState: nextWorldSystems } : {}),
     };
     try {
       await postProgress(payload);
+      replaceProgressOutbox((current) =>
+        removeProgressMutation(current, `session:${sessionId}`),
+      );
       setPendingSignedSession(null);
       setStatsError(null);
+      clearActiveSession();
     } catch {
+      replaceProgressOutbox((current) =>
+        markProgressMutationAttempt(
+          enqueueProgressMutation(
+            current,
+            payload,
+            Date.now(),
+            persistenceScope,
+            guestImportSourceId(),
+          ),
+          `session:${sessionId}`,
+        ),
+      );
       setPendingSignedSession(payload);
       setStatsError(
-        'This session finished, but it could not be added to your yearbook. Keep this tab open and use Retry save.',
+        outboxStorageAvailableRef.current
+          ? 'This session is safe in your offline outbox and will sync automatically when the connection returns.'
+          : 'This browser blocked offline saving. Keep this tab open and use Retry save.',
       );
+      if (outboxStorageAvailableRef.current) clearActiveSession();
     } finally {
       setSessionSaveInFlight(false);
     }
   }, [
+    clearActiveSession,
     duration,
     focusTask,
     guestProgress,
     initialUser,
     jobs.length,
     postProgress,
+    persistenceScope,
+    replaceProgressOutbox,
     tourMode,
     worldSystems,
-    worldSystemsSaveEnabled,
     worldConfig.biome,
     worldConfig.weather,
   ]);
@@ -1768,11 +2513,17 @@ export default function FocusApp({
           label: `${focusMinutes} focused minutes`,
         });
       }
+      const sessionId = pendingSignedSession.sessionId;
+      if (typeof sessionId === 'string') {
+        replaceProgressOutbox((current) =>
+          removeProgressMutation(current, `session:${sessionId}`),
+        );
+      }
       setPendingSignedSession(null);
       setStatsError(null);
     } catch {
       setStatsError(
-        'The session is still waiting to sync. Check the connection, keep this tab open, and try Retry save again.',
+        'The session is still safe offline and will retry when the connection returns.',
       );
     } finally {
       setSessionSaveInFlight(false);
@@ -1784,12 +2535,33 @@ export default function FocusApp({
     setRunning(false);
     setCompleted(true);
     setCompletionDismissed(false);
-    if (!completionSavedRef.current) {
+    if (!completionSavedRef.current && worldMutationReady) {
       completionSavedRef.current = true;
       void saveCompletedSession();
       if (soundOn) playChime(true);
     }
-  }, [saveCompletedSession, soundOn]);
+  }, [saveCompletedSession, soundOn, worldMutationReady]);
+
+  useEffect(() => {
+    if (
+      !timerHydrated ||
+      !worldMutationReady ||
+      !completed ||
+      !activeSessionId ||
+      completionSavedRef.current
+    )
+      return;
+    completionSavedRef.current = true;
+    void saveCompletedSession();
+    if (soundOn) playChime(true);
+  }, [
+    activeSessionId,
+    completed,
+    saveCompletedSession,
+    soundOn,
+    timerHydrated,
+    worldMutationReady,
+  ]);
 
   useEffect(() => {
     if (!running) return;
@@ -1822,8 +2594,12 @@ export default function FocusApp({
       activeTransit
     )
       return;
-    if (completed || seconds === duration) {
+    if (completed || !activeSessionIdRef.current) {
       completionSavedRef.current = false;
+      const sessionId = persistentId('session');
+      activeSessionIdRef.current = sessionId;
+      activeSessionStartedAtRef.current = Date.now();
+      setActiveSessionId(sessionId);
       setSessionBaseSessions(
         (progressDashboard?.biomes ?? guestBiomes)[worldConfig.biome].sessions,
       );
@@ -1864,6 +2640,7 @@ export default function FocusApp({
     setLastTownResult(null);
     setDuration(seconds);
     setRemaining(seconds);
+    clearActiveSession();
   };
 
   const changeCustomMinutes = (delta: number) => {
@@ -1881,6 +2658,7 @@ export default function FocusApp({
     setLastAward(null);
     setLastTownResult(null);
     setRemaining(duration);
+    clearActiveSession();
   };
 
   const prepareWorldChange = () => {
@@ -1892,6 +2670,7 @@ export default function FocusApp({
     setLastAward(null);
     setLastTownResult(null);
     setRemaining(duration);
+    clearActiveSession();
   };
 
   const makeRandomSeed = () => {
@@ -1954,6 +2733,7 @@ export default function FocusApp({
   };
 
   const startTour = () => {
+    clearActiveSession();
     setTourMode(true);
     setRemaining(60);
     setCompleted(false);
@@ -1965,6 +2745,7 @@ export default function FocusApp({
   };
 
   const previewFinishedBiome = () => {
+    clearActiveSession();
     setTourMode(true);
     setRemaining(0);
     setRunning(false);
@@ -1994,10 +2775,32 @@ export default function FocusApp({
     }
     const isNew = !foundSecrets.includes(secret.id);
     if (isNew) {
+      const payload = { kind: 'secret', secretId: secret.id };
       setFoundSecrets((previous) => [...previous, secret.id]);
-      void postProgress({ kind: 'secret', secretId: secret.id }).catch(() => {
-        setStatsError('The secret appeared, but its XP could not be saved.');
-      });
+      void postProgress(payload)
+        .then(() => {
+          replaceProgressOutbox((current) =>
+            removeProgressMutation(current, `secret:${secret.id}`),
+          );
+        })
+        .catch((error) => {
+          if (!(error instanceof ProgressSyncError) || error.retryable) {
+            replaceProgressOutbox((current) =>
+              enqueueProgressMutation(
+                current,
+                payload,
+                Date.now(),
+                persistenceScope,
+                guestImportSourceId(),
+              ),
+            );
+            setStatsError(
+              'The discovery is safe offline and will sync automatically.',
+            );
+            return;
+          }
+          setStatsError(error.message);
+        });
     }
     if (soundOn) playChime(false);
   };
@@ -2009,7 +2812,7 @@ export default function FocusApp({
 
   const recordWildlifeSighting = useCallback(
     (wildlifeId: string) => {
-      if (!worldSystemsHydrated) return;
+      if (!requireWorldMutationReady()) return;
       const animal = WILDLIFE.find((candidate) => candidate.id === wildlifeId);
       if (!animal || worldSystems.wildlifeSeen.includes(wildlifeId)) return;
       setWorldSystems((previous) => ({
@@ -2018,7 +2821,7 @@ export default function FocusApp({
       }));
       setWorldSystemToast(`${animal.icon} Field guide updated: ${animal.name}`);
     },
-    [worldSystems.wildlifeSeen, worldSystemsHydrated],
+    [requireWorldMutationReady, worldSystems.wildlifeSeen],
   );
 
   const recordPlayerLocation = useCallback((next: PlayerWorldLocation) => {
@@ -2034,8 +2837,78 @@ export default function FocusApp({
     });
   }, []);
 
+  const applyLivingTownAction = useCallback(
+    (action: (state: LivingTownState) => LivingTownActionResult) => {
+      if (!requireWorldMutationReady()) return;
+      const result = action(worldSystems.livingTown);
+      setWorldSystems((previous) => ({
+        ...previous,
+        livingTown: action(previous.livingTown).state,
+      }));
+      setWorldSystemToast(result.summary);
+      if (result.changed && soundOn) playChime(false);
+    },
+    [requireWorldMutationReady, soundOn, worldSystems.livingTown],
+  );
+
+  const chooseTownBlueprint = useCallback(
+    (blueprintId: string) => {
+      const at = new Date();
+      applyLivingTownAction((state) =>
+        startTownBlueprint(state, blueprintId, at),
+      );
+    },
+    [applyLivingTownAction],
+  );
+
+  const charterContinentalWork = useCallback(
+    (workId: string) => {
+      const at = new Date();
+      applyLivingTownAction((state) => startContinentalWork(state, workId, at));
+    },
+    [applyLivingTownAction],
+  );
+
+  const acceptResidentCommission = useCallback(
+    (commissionId: string) => {
+      const at = new Date();
+      applyLivingTownAction((state) =>
+        acceptTownCommission(state, commissionId, at),
+      );
+    },
+    [applyLivingTownAction],
+  );
+
+  const collectResidentCommission = useCallback(
+    (commissionId: string) => {
+      const at = new Date();
+      applyLivingTownAction((state) =>
+        claimTownCommission(state, commissionId, at),
+      );
+    },
+    [applyLivingTownAction],
+  );
+
+  const interactWithTownHotspot = useCallback(
+    (hotspotId: string) => {
+      const at = new Date();
+      applyLivingTownAction((state) => visitTownHotspot(state, hotspotId, at));
+    },
+    [applyLivingTownAction],
+  );
+
+  const beginTownExpedition = useCallback(
+    (expeditionId: string) => {
+      const at = new Date();
+      applyLivingTownAction((state) =>
+        startTownExpedition(state, expeditionId, at),
+      );
+    },
+    [applyLivingTownAction],
+  );
+
   const pinLivingTownQuest = (questId: string | null) => {
-    if (!worldSystemsHydrated) return;
+    if (!requireWorldMutationReady()) return;
     const result = pinTownQuest(worldSystems.livingTown, questId);
     setWorldSystems((previous) => ({
       ...previous,
@@ -2045,7 +2918,7 @@ export default function FocusApp({
   };
 
   const claimLivingTownQuest = (questId: string) => {
-    if (!worldSystemsHydrated) return;
+    if (!requireWorldMutationReady()) return;
     const result = claimTownQuest(worldSystems.livingTown, questId);
     setWorldSystems((previous) => ({
       ...previous,
@@ -2057,7 +2930,7 @@ export default function FocusApp({
 
   const converseWithResident = useCallback(
     (residentId: string) => {
-      if (!worldSystemsHydrated) return;
+      if (!requireWorldMutationReady()) return;
       const result = talkToResident(worldSystems.livingTown, residentId);
       setWorldSystems((previous) => ({
         ...previous,
@@ -2066,7 +2939,7 @@ export default function FocusApp({
       setWorldSystemToast(result.summary);
       if (result.talked && soundOn) playChime(false);
     },
-    [soundOn, worldSystems.livingTown, worldSystemsHydrated],
+    [requireWorldMutationReady, soundOn, worldSystems.livingTown],
   );
 
   useEffect(() => {
@@ -2106,6 +2979,7 @@ export default function FocusApp({
   ]);
 
   const changeSeason = (season: SeasonId) => {
+    if (!requireWorldMutationReady()) return;
     setWorldSystems((previous) => ({ ...previous, season }));
     setWorldSystemToast(
       `Season changed to ${season}. The whole continent is adapting.`,
@@ -2113,6 +2987,7 @@ export default function FocusApp({
   };
 
   const placeDecoration = (kind: DecorationKind) => {
+    if (!requireWorldMutationReady()) return;
     if (!DECORATIONS.some((decoration) => decoration.id === kind)) return;
     const occupied = worldSystems.decorations.filter(
       (decoration) => decoration.biome === worldConfig.biome,
@@ -2149,6 +3024,7 @@ export default function FocusApp({
   };
 
   const removeDecoration = (id: string) => {
+    if (!requireWorldMutationReady()) return;
     const decoration = worldSystems.decorations.find(
       (candidate) => candidate.id === id,
     );
@@ -2352,6 +3228,9 @@ export default function FocusApp({
       Math.min(BIOME_COMPLETION_SESSIONS, biomeRecords[biome.id].sessions),
     0,
   );
+  const districtsStarted = BIOME_ATLAS.filter(
+    (biome) => biomeRecords[biome.id].sessions > 0,
+  ).length;
 
   return (
     <main className="min-h-dvh overflow-x-hidden bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-foreground [&_a]:touch-manipulation [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2 [&_a]:focus-visible:outline-primary [&_button]:touch-manipulation [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-primary">
@@ -2396,20 +3275,21 @@ export default function FocusApp({
               </span>
             </a>
           ) : authConfigured ? (
-            <a
-              href={signInPath}
-              target="_top"
-              className="flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-            >
-              <span
-                className="grid size-5 place-items-center rounded-full bg-white font-bold text-[#4285f4]"
-                aria-hidden="true"
+            <form action={signInPath} method="post" target="_top">
+              <button
+                type="submit"
+                className="flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
               >
-                G
-              </span>{' '}
-              <span className="hidden sm:inline">Sign in with Google</span>
-              <span className="sm:hidden">Sign in</span>
-            </a>
+                <span
+                  className="grid size-5 place-items-center rounded-full bg-white font-bold text-[#4285f4]"
+                  aria-hidden="true"
+                >
+                  G
+                </span>{' '}
+                <span className="hidden sm:inline">Sign in with Google</span>
+                <span className="sm:hidden">Sign in</span>
+              </button>
+            </form>
           ) : (
             <output
               className="flex size-11 items-center justify-center gap-2 rounded-lg border border-border bg-card text-[10px] font-semibold text-muted-foreground sm:h-11 sm:w-auto sm:px-3"
@@ -2425,6 +3305,13 @@ export default function FocusApp({
               <span className="hidden sm:inline">Google setup pending</span>
             </output>
           )}
+          <FirstRunGuide
+            hasProgress={
+              !guestProgressHydrated ||
+              statsLoading ||
+              (progressDashboard?.profile.totalSessions ?? 0) > 0
+            }
+          />
           <button
             type="button"
             onClick={() => setSoundOn((value) => !value)}
@@ -2445,15 +3332,16 @@ export default function FocusApp({
             )}
           </button>
           {initialUser && (
-            <a
-              href={signOutPath}
-              target="_top"
-              className="hidden size-11 place-items-center rounded-lg border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:grid"
-              aria-label="Sign out"
-              title="Sign out"
-            >
-              <LogOut className="size-4" aria-hidden="true" />
-            </a>
+            <form action={signOutPath} method="post" target="_top">
+              <button
+                type="submit"
+                className="hidden size-11 place-items-center rounded-lg border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:grid"
+                aria-label="Sign out"
+                title="Sign out"
+              >
+                <LogOut className="size-4" aria-hidden="true" />
+              </button>
+            </form>
           )}
         </div>
       </header>
@@ -3118,9 +4006,11 @@ export default function FocusApp({
               onTransitComplete={completeTransit}
               progress={worldBuildProgress}
               progressByBiome={progressByBiome}
+              qualityMode={worldQualityMode}
               running={running}
               seed={worldSeed}
               townStages={townStagesByBiome}
+              livingTownVisualState={livingTownVisualState}
             />
           </Suspense>
 
@@ -3269,6 +4159,35 @@ export default function FocusApp({
                         </span>
                       </span>
                     </button>
+                    <fieldset className="m-0 border-x-0 border-y border-[#d7d5c8] px-2 py-2.5">
+                      <legend className="px-1 text-[10px] font-bold uppercase tracking-[0.12em] text-[#687263]">
+                        Rendering quality
+                      </legend>
+                      <div className="mt-1 grid grid-cols-3 gap-1">
+                        {WORLD_QUALITY_OPTIONS.map((option) => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            aria-pressed={worldQualityMode === option.value}
+                            onClick={() => chooseWorldQuality(option.value)}
+                            className={`min-h-10 rounded-md px-1 text-[10px] font-bold transition-colors focus-visible:outline-[#31483f] ${
+                              worldQualityMode === option.value
+                                ? 'bg-[#36583f] text-white'
+                                : 'bg-white/55 text-[#465544] hover:bg-white'
+                            }`}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="mt-2 px-1 text-[10px] leading-4 text-[#687263]">
+                        {
+                          WORLD_QUALITY_OPTIONS.find(
+                            ({ value }) => value === worldQualityMode,
+                          )?.description
+                        }
+                      </p>
+                    </fieldset>
                     <button
                       type="button"
                       onClick={() => {
@@ -3644,14 +4563,15 @@ export default function FocusApp({
               <LockKeyhole className="ml-2 size-4 text-primary" />
             </div>
           ) : authConfigured ? (
-            <a
-              href={signInPath}
-              target="_top"
-              className="flex min-h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-            >
-              <LogIn className="size-4" aria-hidden="true" /> Sign In to Start
-              Your Year
-            </a>
+            <form action={signInPath} method="post" target="_top">
+              <button
+                type="submit"
+                className="flex min-h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+              >
+                <LogIn className="size-4" aria-hidden="true" /> Sign In to Start
+                Your Year
+              </button>
+            </form>
           ) : (
             <span className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-card px-5 py-3 text-pretty text-sm font-semibold text-muted-foreground">
               <span
@@ -3857,7 +4777,7 @@ export default function FocusApp({
               />
               <span className="min-w-0">
                 <span className="block text-xs font-semibold">
-                  Quests &amp; badges
+                  Goals &amp; badges
                 </span>
                 <span className="block truncate text-[11px] text-muted-foreground">
                   {todayMinutes}m today · {earnedAchievements}/
@@ -3879,7 +4799,7 @@ export default function FocusApp({
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
-                      Today’s tiny quests
+                      Quick progress markers
                     </p>
                     <h3 className="mt-1 text-xl font-semibold tracking-[-0.035em]">
                       Three reasons to return
@@ -3890,25 +4810,25 @@ export default function FocusApp({
                 <div className="mt-5 space-y-3">
                   {[
                     {
-                      label: 'Give Pip 25 focused minutes',
-                      value: todayMinutes,
-                      goal: 25,
-                      reward: '+50 bonus XP',
+                      label: 'Complete one saved session today',
+                      value: activityMap.get(currentDayKey)?.sessions ?? 0,
+                      goal: 1,
+                      status: 'Yearbook mark',
                       icon: '🪴',
                     },
                     {
-                      label: 'Build for 100 minutes this week',
-                      value: weekMinutes,
-                      goal: 100,
-                      reward: 'Picnic blanket',
-                      icon: '🥧',
-                    },
-                    {
-                      label: 'Find every valley oddity',
+                      label: 'Find every continent oddity',
                       value: foundSecrets.length,
                       goal: SECRETS.length,
-                      reward: 'Frog inspector badge',
+                      status: '+15 XP each',
                       icon: '🐸',
+                    },
+                    {
+                      label: 'Begin building in every district',
+                      value: districtsStarted,
+                      goal: BIOME_ATLAS.length,
+                      status: 'Atlas trail',
+                      icon: '🧭',
                     },
                   ].map((quest) => {
                     const percent = Math.min(
@@ -3941,7 +4861,7 @@ export default function FocusApp({
                             </div>
                           </div>
                           <span className="hidden text-[10px] font-semibold text-primary sm:block">
-                            {quest.reward}
+                            {quest.status}
                           </span>
                         </div>
                       </div>
@@ -3991,107 +4911,16 @@ export default function FocusApp({
           )}
         </div>
 
-        <div className="mt-3">
-          <button
-            type="button"
-            onClick={() => setJourneyRecentOpen((open) => !open)}
-            aria-expanded={journeyRecentOpen}
-            aria-controls="journey-recent-sessions"
-            className="flex min-h-11 w-full items-center justify-between gap-4 rounded-lg border border-border bg-card px-4 py-2.5 text-left transition-colors hover:border-primary/35 hover:bg-muted/45"
-          >
-            <span className="flex min-w-0 items-center gap-3">
-              <CalendarDays
-                className="size-4 shrink-0 text-primary"
-                aria-hidden="true"
-              />
-              <span className="min-w-0">
-                <span className="block text-xs font-semibold">
-                  Recent sessions
-                </span>
-                <span className="block truncate text-[11px] text-muted-foreground">
-                  {progressDashboard?.recent.length ?? 0} recent{' '}
-                  {initialUser ? 'synced' : 'local'} sessions
-                </span>
-              </span>
-            </span>
-            <ChevronRight
-              className={`size-4 shrink-0 transition-transform motion-reduce:transition-none ${journeyRecentOpen ? 'rotate-90' : ''}`}
-              aria-hidden="true"
-            />
-          </button>
-          {journeyRecentOpen && (
-            <article
-              id="journey-recent-sessions"
-              className="mt-3 overflow-hidden rounded-xl border border-border bg-card p-5 sm:p-6"
-            >
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
-                    Recent town memory
-                  </p>
-                  <h3 className="mt-1 text-xl font-semibold tracking-[-0.035em]">
-                    The focus behind every new detail
-                  </h3>
-                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                    {initialUser
-                      ? 'Named intentions and town-building results stay attached to recent synced sessions, while the full living-town chronicle keeps a longer capped history.'
-                      : 'Named intentions and town-building results stay attached to recent sessions in this browser, while the full living-town chronicle keeps a longer capped history.'}
-                  </p>
-                </div>
-                <span className="text-xs font-semibold text-primary">
-                  {progressDashboard?.recent.length ?? 0} recent{' '}
-                  {initialUser ? 'synced' : 'local'} sessions
-                </span>
-              </div>
-              <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                {(progressDashboard?.recent ?? []).length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-border bg-muted/35 p-5 md:col-span-2 xl:col-span-4">
-                    <p className="text-sm font-semibold">
-                      The chronicle is waiting.
-                    </p>
-                    <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
-                      Finish a focus session to record its intention, district,
-                      XP, and town result here.
-                    </p>
-                  </div>
-                ) : (
-                  progressDashboard?.recent.map((session) => {
-                    const biome =
-                      BIOME_BY_ID[session.biome] ?? BIOME_BY_ID.meadow;
-                    return (
-                      <article
-                        key={session.id}
-                        className="min-w-0 rounded-lg border border-border bg-muted/35 p-4"
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <span
-                            className="grid size-10 shrink-0 place-items-center rounded-md bg-card text-lg"
-                            aria-hidden="true"
-                          >
-                            {biome.icon}
-                          </span>
-                          <span className="text-right text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
-                            {sessionDateLabel(session.completed_at)}
-                          </span>
-                        </div>
-                        <h4 className="mt-4 break-words text-sm font-semibold">
-                          {session.task_title || `${biome.name} focus session`}
-                        </h4>
-                        <p className="mt-1 line-clamp-3 text-[10px] leading-4 text-muted-foreground">
-                          {session.town_summary ||
-                            `${session.focus_minutes} focused minutes moved ${biome.name} forward.`}
-                        </p>
-                        <p className="mt-3 text-[10px] font-bold text-primary tabular-nums">
-                          {session.focus_minutes} min · +{session.xp_earned} XP
-                        </p>
-                      </article>
-                    );
-                  })
-                )}
-              </div>
-            </article>
-          )}
-        </div>
+        <ProgressObservatory
+          accountKey={initialUser?.email ?? 'guest'}
+          activity={progressDashboard?.activity ?? []}
+          biomeRecords={biomeRecords}
+          currentDayKey={currentDayKey}
+          longestStreak={profile?.longestStreak ?? 0}
+          recent={progressDashboard?.recent ?? []}
+          todayMinutes={todayMinutes}
+          weekMinutes={weekMinutes}
+        />
 
         <div className="mt-3">
           <button
@@ -4578,6 +5407,12 @@ export default function FocusApp({
         onPinQuest={pinLivingTownQuest}
         onClaimQuest={claimLivingTownQuest}
         onTalkToResident={converseWithResident}
+        onChooseBlueprint={chooseTownBlueprint}
+        onStartContinentalWork={charterContinentalWork}
+        onAcceptCommission={acceptResidentCommission}
+        onClaimCommission={collectResidentCommission}
+        onVisitHotspot={interactWithTownHotspot}
+        onStartExpedition={beginTownExpedition}
         nearbyResidentId={nearbyResidentId}
       />
 
@@ -4591,12 +5426,13 @@ export default function FocusApp({
         replayPlaying={replayPlaying}
         activeTransit={activeTransit}
         onSeasonChange={changeSeason}
-        onToggleCofocus={() =>
+        onToggleCofocus={() => {
+          if (!requireWorldMutationReady()) return;
           setWorldSystems((previous) => ({
             ...previous,
             cofocusEnabled: !previous.cofocusEnabled,
-          }))
-        }
+          }));
+        }}
         onPlaceDecoration={placeDecoration}
         onRemoveDecoration={removeDecoration}
         onPhotoModeChange={(enabled) => {

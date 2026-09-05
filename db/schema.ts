@@ -75,7 +75,37 @@ export const worldState = sqliteTable('world_state', {
     .references(() => players.userId, { onDelete: 'cascade' }),
   stateJson: text('state_json').notNull(),
   updatedAt: text('updated_at').notNull(),
+  revision: integer('revision').notNull().default(0),
 });
+
+export const guestProgressImports = sqliteTable(
+  'guest_progress_imports',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => players.userId, { onDelete: 'cascade' }),
+    sourceId: text('source_id').notNull(),
+    revision: integer('revision').notNull(),
+    stateJson: text('state_json').notNull(),
+    worldStateJson: text('world_state_json'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.sourceId] })],
+);
+
+export const worldMutations = sqliteTable(
+  'world_mutations',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => players.userId, { onDelete: 'cascade' }),
+    mutationId: text('mutation_id').notNull(),
+    revision: integer('revision').notNull(),
+    desiredStateJson: text('desired_state_json').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.mutationId] })],
+);
 
 export const authSessions = sqliteTable(
   'auth_sessions',

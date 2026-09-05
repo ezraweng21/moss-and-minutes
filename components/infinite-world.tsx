@@ -15,7 +15,13 @@ import {
   type BiomeId,
   type WorldConfig,
 } from './world-config';
-import { LIVING_TOWNS } from './living-town';
+import {
+  ALL_TOWN_BLUEPRINTS,
+  LIVING_TOWNS,
+  TOWN_EXPEDITIONS,
+  TOWN_HOTSPOTS,
+  type LivingTownVisualState,
+} from './living-town';
 import {
   TRANSIT_ROUTES,
   WILDLIFE,
@@ -24,6 +30,15 @@ import {
   type TransitId,
   type WeatherMemory,
 } from './world-systems';
+import {
+  resolveWorldPerformanceProfile,
+  type WorldQualityMode,
+} from './world-performance';
+import {
+  planWorldChunkStream,
+  worldToChunkCoordinate,
+  type WorldChunkFocus,
+} from './world-streaming';
 
 export type PipActivity = 'building' | 'idle' | 'traveling' | 'walking-to-site';
 
@@ -35,6 +50,7 @@ type InfiniteWorldProps = {
   config: WorldConfig;
   decorations: DecorationPlacement[];
   foundSecrets: string[];
+  livingTownVisualState?: LivingTownVisualState;
   onTransitComplete: () => void;
   onSecret: (secretId: string) => void;
   onWildlifeSighting: (id: string) => void;
@@ -49,6 +65,7 @@ type InfiniteWorldProps = {
   photoMode: boolean;
   progress: number;
   progressByBiome: Record<BiomeId, number>;
+  qualityMode: WorldQualityMode;
   replayProgress: number | null;
   running: boolean;
   season: SeasonId;
@@ -72,7 +89,11 @@ type Palette = {
 
 type EcoDatum = {
   biome: BiomeId;
+  colorIndex: number;
+  cx: number;
+  cz: number;
   id: string;
+  renderRank: number;
   revealAt: number;
   rotation: number;
   scale: number;
@@ -156,7 +177,10 @@ type DistrictInterior = {
 
 type ClimateDatum = {
   biome: BiomeId;
+  cx: number;
+  cz: number;
   id: string;
+  renderRank: number;
   rotation: number;
   scale: number;
   x: number;
@@ -199,7 +223,6 @@ type TransitRuntime = {
 };
 
 const CHUNK_SIZE = 24;
-const CHUNK_SEGMENTS = 17;
 const FIXED_CHUNK_RADIUS = 9;
 const MAP_HALF_EXTENT = CHUNK_SIZE * (FIXED_CHUNK_RADIUS + 0.38);
 const MAX_TREES = 1400;
@@ -214,6 +237,14 @@ const HERO_CENTER_Z = -0.35;
 const DISTRICT_SCALE_X = 4.65;
 const DISTRICT_SCALE_Z = 4.9;
 const DAY_CYCLE_SECONDS = 480;
+const MAX_LIVING_TOWN_PIECES = 256;
+const MAX_LIVING_TOWN_LANDMARKS = 24;
+const MAX_LIVING_TOWN_HOTSPOTS = 24;
+const EMPTY_LIVING_TOWN_VISUAL_STATE: LivingTownVisualState = {
+  projects: [],
+  landmarkIds: [],
+  visitedHotspotIds: [],
+};
 
 function districtWorldPosition(biome: BiomeId) {
   const district = BIOME_BY_ID[biome];
@@ -408,6 +439,7 @@ export function InfiniteWorld({
   config,
   decorations,
   foundSecrets,
+  livingTownVisualState,
   onSecret,
   onNearbyResidentChange,
   onPipActivityChange,
@@ -417,6 +449,7 @@ export function InfiniteWorld({
   photoMode,
   progress,
   progressByBiome,
+  qualityMode,
   replayProgress,
   running,
   season,
@@ -444,6 +477,9 @@ export function InfiniteWorld({
   const photoModeRef = useRef(photoMode);
   const transitNonceRef = useRef(transitNonce);
   const weatherMemoryRef = useRef(weatherMemory);
+  const livingTownVisualStateRef = useRef(
+    livingTownVisualState ?? EMPTY_LIVING_TOWN_VISUAL_STATE,
+  );
   const wildlifeSightingSentRef = useRef(new Set<string>());
   const viewModeRef = useRef<'first' | 'third'>('third');
   const runModeRef = useRef(false);
@@ -514,6 +550,10 @@ export function InfiniteWorld({
     weatherMemoryRef.current = weatherMemory;
   }, [weatherMemory]);
   useEffect(() => {
+    livingTownVisualStateRef.current =
+      livingTownVisualState ?? EMPTY_LIVING_TOWN_VISUAL_STATE;
+  }, [livingTownVisualState]);
+  useEffect(() => {
     viewModeRef.current = viewMode;
   }, [viewMode]);
   useEffect(() => {
@@ -538,6 +578,23 @@ export function InfiniteWorld({
     const mobile =
       window.innerWidth < 760 ||
       (coarsePointerQuery.matches && window.innerWidth < 1100);
+    const clientNavigator = navigator as Navigator & {
+      connection?: { saveData?: boolean };
+      deviceMemory?: number;
+    };
+    const performanceProfile = resolveWorldPerformanceProfile(qualityMode, {
+      deviceMemory: clientNavigator.deviceMemory,
+      hardwareConcurrency: navigator.hardwareConcurrency,
+      mobile,
+      pixelRatio: window.devicePixelRatio,
+      reducedMotion: reduceMotion,
+      saveData: clientNavigator.connection?.saveData,
+    });
+    worldElement.dataset.qualityMode = qualityMode;
+    worldElement.dataset.qualityProfile = performanceProfile.resolved;
+    worldElement.dataset.targetFps = String(performanceProfile.targetFps);
+    worldElement.dataset.ecologyScale =
+      performanceProfile.ecologyScale.toFixed(2);
     const applyMotionPreference = (reduced: boolean) => {
       reduceMotion = reduced;
       setMotionReduced(reduced);
@@ -1035,13 +1092,18 @@ export function InfiniteWorld({
     );
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !mobile,
-      powerPreference: 'high-performance',
+      antialias: performanceProfile.resolved === 'high' && !mobile,
+      powerPreference:
+        performanceProfile.resolved === 'high'
+          ? 'high-performance'
+          : 'low-power',
       stencil: false,
     });
-    renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio, mobile ? 1 : 1.25),
+    let renderDpr = Math.min(
+      window.devicePixelRatio,
+      performanceProfile.maxDpr,
     );
+    renderer.setPixelRatio(renderDpr);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = config.time === 'night' ? 1.08 : 1.02;
@@ -1094,6 +1156,12 @@ export function InfiniteWorld({
       'right-drag-orbit left-drag-orbit wheel-zoom touch-drag-pinch';
     renderer.domElement.dataset.cameraGesture = 'idle';
     renderer.domElement.dataset.cameraRevision = '0';
+    renderer.domElement.dataset.qualityMode = qualityMode;
+    renderer.domElement.dataset.qualityProfile = performanceProfile.resolved;
+    renderer.domElement.dataset.targetFps = String(
+      performanceProfile.targetFps,
+    );
+    renderer.domElement.dataset.renderDpr = renderDpr.toFixed(2);
 
     const hemisphere = new THREE.HemisphereLight(
       light.hemi,
@@ -1536,35 +1604,60 @@ export function InfiniteWorld({
       });
     });
 
+    const maxTreeInstances = Math.max(
+      180,
+      Math.round((mobile ? 620 : MAX_TREES) * performanceProfile.ecologyScale),
+    );
+    const maxFlowerInstances = Math.max(
+      280,
+      Math.round(
+        (mobile ? 1100 : MAX_FLOWERS) * performanceProfile.ecologyScale,
+      ),
+    );
+    const maxRockInstances = Math.max(
+      120,
+      Math.round((mobile ? 380 : MAX_ROCKS) * performanceProfile.ecologyScale),
+    );
+    const maxSnowPatchInstances = Math.max(
+      36,
+      Math.round(
+        (mobile ? 120 : MAX_SNOW_PATCHES) * performanceProfile.ecologyScale,
+      ),
+    );
+    const maxPuddleInstances = Math.max(
+      24,
+      Math.round((mobile ? 64 : MAX_PUDDLES) * performanceProfile.ecologyScale),
+    );
+
     const trunkMesh = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.09, 0.14, 1, 7),
       materials.bark,
-      MAX_TREES,
+      maxTreeInstances,
     );
     const crownLowerMesh = new THREE.InstancedMesh(
       new THREE.ConeGeometry(0.64, 1.25, 8),
       materials.foliageDark,
-      MAX_TREES,
+      maxTreeInstances,
     );
     const crownUpperMesh = new THREE.InstancedMesh(
       new THREE.ConeGeometry(0.48, 1.05, 8),
       materials.foliage,
-      MAX_TREES,
+      maxTreeInstances,
     );
     const rockMesh = new THREE.InstancedMesh(
       new THREE.DodecahedronGeometry(0.32, 0),
       materials.rock,
-      MAX_ROCKS,
+      maxRockInstances,
     );
     const stemMesh = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.014, 0.018, 0.28, 5),
       materials.green,
-      MAX_FLOWERS,
+      maxFlowerInstances,
     );
     const bloomMesh = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(0.075, 0),
       materials.bloom,
-      MAX_FLOWERS,
+      maxFlowerInstances,
     );
     [
       trunkMesh,
@@ -1606,12 +1699,12 @@ export function InfiniteWorld({
     const snowPatchMesh = new THREE.InstancedMesh(
       snowGeometry,
       snowMaterial,
-      MAX_SNOW_PATCHES,
+      maxSnowPatchInstances,
     );
     const puddleMesh = new THREE.InstancedMesh(
       puddleGeometry,
       puddleMaterial,
-      MAX_PUDDLES,
+      maxPuddleInstances,
     );
     snowPatchMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     puddleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1629,10 +1722,72 @@ export function InfiniteWorld({
     let activeSnowPatches: ClimateDatum[] = [];
     let activePuddles: ClimateDatum[] = [];
     let ecologyDirty = true;
+    let loadedChunkRevision = 0;
+    let appliedEcologyRevision = -1;
+    let lastEcologyRebuildAt = 0;
     const terrainMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.97,
     });
+    const coarseTerrainSize = CHUNK_SIZE * (FIXED_CHUNK_RADIUS * 2 + 1);
+    const coarseTerrainSegments =
+      performanceProfile.resolved === 'battery'
+        ? FIXED_CHUNK_RADIUS * 2 + 1
+        : (FIXED_CHUNK_RADIUS * 2 + 1) * 2;
+    const coarseTerrainGeometry = new THREE.PlaneGeometry(
+      coarseTerrainSize,
+      coarseTerrainSize,
+      coarseTerrainSegments,
+      coarseTerrainSegments,
+    );
+    coarseTerrainGeometry.rotateX(-Math.PI / 2);
+    const coarseTerrainPositions = coarseTerrainGeometry.getAttribute(
+      'position',
+    ) as THREE.BufferAttribute;
+    const coarseTerrainColors = new Float32Array(
+      coarseTerrainPositions.count * 3,
+    );
+    const coarseTerrainColor = new THREE.Color();
+    const coarseSand = new THREE.Color('#c6b77e');
+    const coarseReefSand = new THREE.Color('#d8c89b');
+    for (let index = 0; index < coarseTerrainPositions.count; index += 1) {
+      const worldX = coarseTerrainPositions.getX(index);
+      const worldZ = coarseTerrainPositions.getZ(index);
+      const height = heightAt(worldX, worldZ);
+      const terrainBiome = terrainBiomeAt(worldX, worldZ);
+      coarseTerrainPositions.setY(index, height - 0.22);
+      if (height < 0.14)
+        coarseTerrainColor.copy(
+          terrainBiome === 'coral' ? coarseReefSand : coarseSand,
+        );
+      else if (height > 26)
+        coarseTerrainColor.copy(terrainRockColors[terrainBiome]);
+      else coarseTerrainColor.copy(terrainColorSets[terrainBiome].b);
+      coarseTerrainColors[index * 3] = coarseTerrainColor.r;
+      coarseTerrainColors[index * 3 + 1] = coarseTerrainColor.g;
+      coarseTerrainColors[index * 3 + 2] = coarseTerrainColor.b;
+    }
+    coarseTerrainPositions.needsUpdate = true;
+    coarseTerrainGeometry.setAttribute(
+      'color',
+      new THREE.BufferAttribute(coarseTerrainColors, 3),
+    );
+    coarseTerrainGeometry.computeVertexNormals();
+    coarseTerrainGeometry.computeBoundingSphere();
+    const coarseTerrainMaterial = new THREE.MeshStandardMaterial({
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
+      roughness: 0.99,
+      vertexColors: true,
+    });
+    const coarseTerrain = new THREE.Mesh(
+      coarseTerrainGeometry,
+      coarseTerrainMaterial,
+    );
+    coarseTerrain.renderOrder = -5;
+    coarseTerrain.receiveShadow = false;
+    scene.add(coarseTerrain);
 
     function chunkKey(cx: number, cz: number) {
       return `${cx},${cz}`;
@@ -1640,11 +1795,12 @@ export function InfiniteWorld({
 
     function makeChunk(cx: number, cz: number) {
       const key = chunkKey(cx, cz);
+      if (chunks.has(key)) return;
       const geometry = new THREE.PlaneGeometry(
         CHUNK_SIZE,
         CHUNK_SIZE,
-        CHUNK_SEGMENTS,
-        CHUNK_SEGMENTS,
+        performanceProfile.terrainSegments,
+        performanceProfile.terrainSegments,
       );
       geometry.rotateX(-Math.PI / 2);
       const positions = geometry.getAttribute(
@@ -1789,9 +1945,20 @@ export function InfiniteWorld({
       // Generate the final deterministic ecology inventory once. Individual
       // instances reveal across the twelve chapters, so signed-in progress that
       // arrives after mount never changes counts or moves existing landmarks.
-      const treeSlots = Math.round(15 * density);
-      const flowerSlots = Math.round(34 * density);
-      const rockSlots = Math.round(7 * (0.8 + density * 0.25));
+      const treeSlots = Math.max(
+        3,
+        Math.round(15 * density * performanceProfile.ecologyScale),
+      );
+      const flowerSlots = Math.max(
+        5,
+        Math.round(34 * density * performanceProfile.ecologyScale),
+      );
+      const rockSlots = Math.max(
+        2,
+        Math.round(
+          7 * (0.8 + density * 0.25) * performanceProfile.ecologyScale,
+        ),
+      );
       for (let slot = 0; slot < treeSlots; slot += 1) {
         const x =
           cx * CHUNK_SIZE +
@@ -1819,7 +1986,11 @@ export function InfiniteWorld({
           continue;
         trees.push({
           biome: treeBiome,
+          colorIndex: 0,
+          cx,
+          cz,
           id: `${key}:tree:${slot}`,
+          renderRank: hash01(rootSeed, key, 'tree-rank', slot),
           revealAt: 0.035 + hash01(rootSeed, key, 'tree-reveal', slot) * 0.92,
           rotation: hash01(rootSeed, key, 'tree-rotation', slot) * Math.PI * 2,
           scale: 0.74 + hash01(rootSeed, key, 'tree-scale', slot) * 0.62,
@@ -1853,7 +2024,14 @@ export function InfiniteWorld({
           continue;
         flowers.push({
           biome: flowerBiome,
+          colorIndex: Math.floor(
+            hash01(rootSeed, key, 'flower-color', slot) *
+              PALETTES[flowerBiome].bloom.length,
+          ),
+          cx,
+          cz,
           id: `${key}:flower:${slot}`,
+          renderRank: hash01(rootSeed, key, 'flower-rank', slot),
           revealAt: 0.06 + hash01(rootSeed, key, 'flower-reveal', slot) * 0.91,
           rotation:
             hash01(rootSeed, key, 'flower-rotation', slot) * Math.PI * 2,
@@ -1875,7 +2053,11 @@ export function InfiniteWorld({
           continue;
         rocks.push({
           biome: terrainBiomeAt(x, z),
+          colorIndex: 0,
+          cx,
+          cz,
           id: `${key}:rock:${slot}`,
+          renderRank: hash01(rootSeed, key, 'rock-rank', slot),
           revealAt: 0.04 + hash01(rootSeed, key, 'rock-reveal', slot) * 0.92,
           rotation: hash01(rootSeed, key, 'rock-rotation', slot) * Math.PI * 2,
           scale: 0.55 + hash01(rootSeed, key, 'rock-scale', slot) * 1.15,
@@ -1884,7 +2066,10 @@ export function InfiniteWorld({
           z,
         });
       }
-      const climateSlots = mobile ? 3 : 6;
+      const climateSlots = Math.max(
+        2,
+        Math.round((mobile ? 3 : 6) * performanceProfile.ecologyScale),
+      );
       for (let slot = 0; slot < climateSlots; slot += 1) {
         const x =
           cx * CHUNK_SIZE +
@@ -1897,7 +2082,10 @@ export function InfiniteWorld({
         const slope = slopeAt(x, z);
         const datum = {
           biome: climateBiome,
+          cx,
+          cz,
           id: `${key}:climate:${slot}`,
+          renderRank: hash01(rootSeed, key, 'climate-rank', slot),
           rotation: hash01(rootSeed, key, 'climate-r', slot) * Math.PI * 2,
           scale: 0.72 + hash01(rootSeed, key, 'climate-s', slot) * 1.8,
           x,
@@ -1933,77 +2121,26 @@ export function InfiniteWorld({
         trees,
       };
       chunks.set(key, record);
+      loadedChunkRevision += 1;
       ecologyDirty = true;
     }
 
-    function rebuildEcology() {
-      const nextTrees: EcoDatum[] = [];
-      const nextFlowers: EcoDatum[] = [];
-      const nextRocks: EcoDatum[] = [];
-      const nextSnowPatches: ClimateDatum[] = [];
-      const nextPuddles: ClimateDatum[] = [];
-      for (const chunk of chunks.values()) {
-        nextTrees.push(...chunk.trees);
-        nextFlowers.push(...chunk.flowers);
-        nextRocks.push(...chunk.rocks);
-        nextSnowPatches.push(...chunk.snowPatches);
-        nextPuddles.push(...chunk.puddles);
-      }
-      const deterministicOrder = (
-        first: { id: string; x: number; z: number },
-        second: { id: string; x: number; z: number },
-      ) =>
-        hash01(rootSeed, 'inventory', first.x, first.z) -
-        hash01(rootSeed, 'inventory', second.x, second.z);
-      const preserveAndFill = <T extends { id: string; x: number; z: number }>(
-        current: T[],
-        candidates: T[],
-        limit: number,
-      ) => {
-        const candidateIds = new Set(candidates.map(({ id }) => id));
-        const kept = current.filter(({ id }) => candidateIds.has(id));
-        const keptIds = new Set(kept.map(({ id }) => id));
-        const additions = candidates
-          .filter(({ id }) => !keptIds.has(id))
-          .sort(deterministicOrder);
-        return [...kept, ...additions].slice(0, limit);
-      };
-      activeTrees = preserveAndFill(
-        activeTrees,
-        nextTrees,
-        mobile ? 620 : MAX_TREES,
-      );
-      activeFlowers = preserveAndFill(
-        activeFlowers,
-        nextFlowers,
-        mobile ? 1100 : MAX_FLOWERS,
-      );
-      activeRocks = preserveAndFill(
-        activeRocks,
-        nextRocks,
-        mobile ? 380 : MAX_ROCKS,
-      );
-      activeSnowPatches = preserveAndFill(
-        activeSnowPatches,
-        nextSnowPatches,
-        mobile ? 120 : MAX_SNOW_PATCHES,
-      );
-      activePuddles = preserveAndFill(
-        activePuddles,
-        nextPuddles,
-        mobile ? 64 : MAX_PUDDLES,
-      );
-      trunkMesh.count = activeTrees.length;
-      crownLowerMesh.count = activeTrees.length;
-      crownUpperMesh.count = activeTrees.length;
-      rockMesh.count = activeRocks.length;
-      stemMesh.count = activeFlowers.length;
-      bloomMesh.count = activeFlowers.length;
-      snowPatchMesh.count = activeSnowPatches.length;
-      puddleMesh.count = activePuddles.length;
-      activeTrees.forEach((datum, index) => {
-        const biomePalette = PALETTES[datum.biome];
-        trunkMesh.setColorAt(index, new THREE.Color(biomePalette.bark));
+    function unloadChunk(key: string) {
+      const chunk = chunks.get(key);
+      if (!chunk) return;
+      scene.remove(chunk.group);
+      chunk.group.traverse((object) => {
+        if (object instanceof THREE.Mesh) object.geometry.dispose();
+      });
+      chunk.group.clear();
+      chunks.delete(key);
+      loadedChunkRevision += 1;
+      ecologyDirty = true;
+    }
+
+    const ecologyColors = Object.fromEntries(
+      BIOME_ATLAS.map(({ id }) => {
+        const biomePalette = PALETTES[id];
         const lower = new THREE.Color(biomePalette.foliage[0]);
         const upper = new THREE.Color(biomePalette.foliage[1]);
         if (season === 'spring') {
@@ -2022,25 +2159,104 @@ export function InfiniteWorld({
           lower.lerp(new THREE.Color('#87948e'), 0.74);
           upper.lerp(new THREE.Color('#c1c8bf'), 0.76);
         }
-        crownLowerMesh.setColorAt(index, lower);
-        crownUpperMesh.setColorAt(index, upper);
+        return [
+          id,
+          {
+            bloom: biomePalette.bloom.map((color) => new THREE.Color(color)),
+            lower,
+            rock: new THREE.Color(biomePalette.rock),
+            stem: new THREE.Color(biomePalette.foliage[1]),
+            trunk: new THREE.Color(biomePalette.bark),
+            upper,
+          },
+        ];
+      }),
+    ) as Record<
+      BiomeId,
+      {
+        bloom: THREE.Color[];
+        lower: THREE.Color;
+        rock: THREE.Color;
+        stem: THREE.Color;
+        trunk: THREE.Color;
+        upper: THREE.Color;
+      }
+    >;
+
+    function rebuildEcology() {
+      if (appliedEcologyRevision === loadedChunkRevision) {
+        ecologyDirty = false;
+        return;
+      }
+      const nextTrees: EcoDatum[] = [];
+      const nextFlowers: EcoDatum[] = [];
+      const nextRocks: EcoDatum[] = [];
+      const nextSnowPatches: ClimateDatum[] = [];
+      const nextPuddles: ClimateDatum[] = [];
+      for (const chunk of chunks.values()) {
+        nextTrees.push(...chunk.trees);
+        nextFlowers.push(...chunk.flowers);
+        nextRocks.push(...chunk.rocks);
+        nextSnowPatches.push(...chunk.snowPatches);
+        nextPuddles.push(...chunk.puddles);
+      }
+      const pipCx = worldToChunkCoordinate(pip.root.position.x, CHUNK_SIZE);
+      const pipCz = worldToChunkCoordinate(pip.root.position.z, CHUNK_SIZE);
+      const deterministicOrder = (
+        first: { cx: number; cz: number; id: string; renderRank: number },
+        second: { cx: number; cz: number; id: string; renderRank: number },
+      ) => {
+        const firstRing = Math.max(
+          Math.abs(first.cx - pipCx),
+          Math.abs(first.cz - pipCz),
+        );
+        const secondRing = Math.max(
+          Math.abs(second.cx - pipCx),
+          Math.abs(second.cz - pipCz),
+        );
+        if (firstRing !== secondRing) return firstRing - secondRing;
+        const difference = first.renderRank - second.renderRank;
+        return difference === 0
+          ? first.id.localeCompare(second.id)
+          : difference;
+      };
+      const deterministicInventory = <
+        T extends { cx: number; cz: number; id: string; renderRank: number },
+      >(
+        candidates: T[],
+        limit: number,
+      ) => candidates.sort(deterministicOrder).slice(0, limit);
+      activeTrees = deterministicInventory(nextTrees, maxTreeInstances);
+      activeFlowers = deterministicInventory(nextFlowers, maxFlowerInstances);
+      activeRocks = deterministicInventory(nextRocks, maxRockInstances);
+      activeSnowPatches = deterministicInventory(
+        nextSnowPatches,
+        maxSnowPatchInstances,
+      );
+      activePuddles = deterministicInventory(nextPuddles, maxPuddleInstances);
+      trunkMesh.count = activeTrees.length;
+      crownLowerMesh.count = activeTrees.length;
+      crownUpperMesh.count = activeTrees.length;
+      rockMesh.count = activeRocks.length;
+      stemMesh.count = activeFlowers.length;
+      bloomMesh.count = activeFlowers.length;
+      snowPatchMesh.count = activeSnowPatches.length;
+      puddleMesh.count = activePuddles.length;
+      activeTrees.forEach((datum, index) => {
+        const colors = ecologyColors[datum.biome];
+        trunkMesh.setColorAt(index, colors.trunk);
+        crownLowerMesh.setColorAt(index, colors.lower);
+        crownUpperMesh.setColorAt(index, colors.upper);
       });
       activeRocks.forEach((datum, index) =>
-        rockMesh.setColorAt(index, new THREE.Color(PALETTES[datum.biome].rock)),
+        rockMesh.setColorAt(index, ecologyColors[datum.biome].rock),
       );
       activeFlowers.forEach((datum, index) => {
-        const biomePalette = PALETTES[datum.biome];
-        const bloomColors = biomePalette.bloom;
-        stemMesh.setColorAt(index, new THREE.Color(biomePalette.foliage[1]));
+        const colors = ecologyColors[datum.biome];
+        stemMesh.setColorAt(index, colors.stem);
         bloomMesh.setColorAt(
           index,
-          new THREE.Color(
-            bloomColors[
-              Math.floor(
-                hash01(rootSeed, datum.id, 'color') * bloomColors.length,
-              ) % bloomColors.length
-            ],
-          ),
+          colors.bloom[datum.colorIndex % colors.bloom.length],
         );
       });
       for (const object of [
@@ -2053,6 +2269,8 @@ export function InfiniteWorld({
       ]) {
         if (object.instanceColor) object.instanceColor.needsUpdate = true;
       }
+      appliedEcologyRevision = loadedChunkRevision;
+      lastEcologyRebuildAt = performance.now();
       ecologyDirty = false;
     }
 
@@ -5684,7 +5902,12 @@ export function InfiniteWorld({
 
     // One pooled draw call makes Pip's work legible without adding a new
     // particle system or allocating objects while the timer is running.
-    const workChipCount = mobile ? 4 : 7;
+    const workChipCount = Math.max(
+      2,
+      Math.round(
+        (mobile ? 4 : 7) * Math.max(0.5, performanceProfile.particleScale),
+      ),
+    );
     const workChipMaterial = new THREE.MeshStandardMaterial({
       color: PALETTES[config.biome].bloom[0],
       emissive: PALETTES[config.biome].bloom[0],
@@ -5703,6 +5926,331 @@ export function InfiniteWorld({
     workChips.visible = false;
     scene.add(workChips);
 
+    type LivingTownPieceRender = {
+      biome: BiomeId;
+      key: string;
+      rotation: number;
+      shape: 0 | 1 | 2;
+      x: number;
+      y: number;
+      z: number;
+    };
+    const livingTownPieceGeometry = [
+      new THREE.BoxGeometry(0.72, 0.34, 0.72),
+      new THREE.CylinderGeometry(0.13, 0.2, 1, 6),
+      new THREE.ConeGeometry(0.48, 0.58, 4),
+    ] as const;
+    const livingTownPieceMaterial = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      metalness: 0.03,
+      roughness: 0.82,
+      vertexColors: true,
+    });
+    const livingTownPieceMeshes = livingTownPieceGeometry.map((geometry) => {
+      const object = new THREE.InstancedMesh(
+        geometry,
+        livingTownPieceMaterial,
+        MAX_LIVING_TOWN_PIECES,
+      );
+      object.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      object.castShadow = false;
+      object.receiveShadow = true;
+      object.frustumCulled = false;
+      object.count = 0;
+      scene.add(object);
+      return object;
+    });
+    const livingTownLandmarks = new THREE.InstancedMesh(
+      new THREE.OctahedronGeometry(0.58, 0),
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        emissive: '#7f6ba7',
+        emissiveIntensity: 0.26,
+        roughness: 0.64,
+        vertexColors: true,
+      }),
+      MAX_LIVING_TOWN_LANDMARKS,
+    );
+    const livingTownHotspots = new THREE.InstancedMesh(
+      new THREE.TorusGeometry(0.33, 0.07, 5, 10),
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        emissive: '#d5ad55',
+        emissiveIntensity: 0.2,
+        roughness: 0.72,
+        vertexColors: true,
+      }),
+      MAX_LIVING_TOWN_HOTSPOTS,
+    );
+    livingTownLandmarks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    livingTownHotspots.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    livingTownLandmarks.frustumCulled = false;
+    livingTownHotspots.frustumCulled = false;
+    livingTownLandmarks.count = 0;
+    livingTownHotspots.count = 0;
+    scene.add(livingTownLandmarks, livingTownHotspots);
+
+    const livingTownColors = Object.fromEntries(
+      BIOME_ATLAS.map((district) => [
+        district.id,
+        new THREE.Color(district.mapColor).lerp(
+          new THREE.Color(district.accent),
+          0.32,
+        ),
+      ]),
+    ) as Record<BiomeId, THREE.Color>;
+    const livingTownPieceInventory: LivingTownPieceRender[] = [];
+    const livingTownDummy = new THREE.Object3D();
+    let livingTownVisualSignature = '';
+    let livingTownVisualInitialized = false;
+    let newestLivingTownPieceKey = '';
+    let newestLivingTownPieceStartedAt = 0;
+    let livingTownVisualNeedsFinalFrame = false;
+    let previousLivingTownPieceCounts = new Map<string, number>();
+
+    function currentLivingTownVisualSignature() {
+      const state = livingTownVisualStateRef.current;
+      return [
+        ...state.projects.map(
+          (project) =>
+            `${project.id}:${project.piecesBuilt}:${project.totalPieces}`,
+        ),
+        `landmarks:${state.landmarkIds.join(',')}`,
+        `hotspots:${state.visitedHotspotIds.join(',')}`,
+      ].join('|');
+    }
+
+    function rebuildLivingTownVisualInventory(now: number) {
+      const state = livingTownVisualStateRef.current;
+      const nextPieceCounts = new Map<string, number>();
+      let newestKey = '';
+      for (const project of state.projects) {
+        const piecesBuilt = Math.min(
+          project.totalPieces,
+          Math.max(0, Math.floor(project.piecesBuilt)),
+        );
+        const previousCount =
+          previousLivingTownPieceCounts.get(project.id) ?? 0;
+        if (livingTownVisualInitialized && piecesBuilt > previousCount)
+          newestKey = `${project.id}:${piecesBuilt - 1}`;
+        nextPieceCounts.set(project.id, piecesBuilt);
+      }
+      previousLivingTownPieceCounts = nextPieceCounts;
+      newestLivingTownPieceKey = newestKey;
+      newestLivingTownPieceStartedAt = now;
+      livingTownVisualNeedsFinalFrame = Boolean(newestKey);
+      livingTownPieceInventory.length = 0;
+
+      for (const project of state.projects) {
+        const firstBiome = project.biomes[0];
+        const secondBiome = project.biomes[1] ?? firstBiome;
+        const firstCenter = districtWorldPosition(firstBiome);
+        const secondCenter = districtWorldPosition(secondBiome);
+        const piecesBuilt = Math.min(
+          project.totalPieces,
+          Math.max(0, Math.floor(project.piecesBuilt)),
+        );
+        const siteAngle =
+          hash01(rootSeed, 'living-town-site-angle', project.id) * Math.PI * 2;
+        const siteRadius =
+          10.5 + hash01(rootSeed, 'living-town-site-radius', project.id) * 4;
+        const siteX = firstCenter.x + Math.cos(siteAngle) * siteRadius;
+        const siteZ = firstCenter.z + Math.sin(siteAngle) * siteRadius;
+        const columns = Math.min(
+          4,
+          Math.max(2, Math.ceil(Math.sqrt(project.totalPieces))),
+        );
+        const rows = Math.ceil(project.totalPieces / columns);
+
+        for (let index = 0; index < piecesBuilt; index += 1) {
+          if (livingTownPieceInventory.length >= MAX_LIVING_TOWN_PIECES) break;
+          let x = siteX;
+          let z = siteZ;
+          let rotation = siteAngle;
+          let biome = firstBiome;
+          if (project.kind === 'continental') {
+            const amount = (index + 1) / (project.totalPieces + 1);
+            const directionX = secondCenter.x - firstCenter.x;
+            const directionZ = secondCenter.z - firstCenter.z;
+            const distance = Math.max(1, Math.hypot(directionX, directionZ));
+            const bendDirection =
+              hash01(rootSeed, 'living-town-route-bend', project.id) < 0.5
+                ? -1
+                : 1;
+            const bend = Math.sin(amount * Math.PI) * 2.1 * bendDirection;
+            x =
+              THREE.MathUtils.lerp(firstCenter.x, secondCenter.x, amount) +
+              (-directionZ / distance) * bend;
+            z =
+              THREE.MathUtils.lerp(firstCenter.z, secondCenter.z, amount) +
+              (directionX / distance) * bend;
+            rotation = Math.atan2(directionX, directionZ);
+            biome = amount < 0.5 ? firstBiome : secondBiome;
+          } else {
+            const localX = ((index % columns) - (columns - 1) / 2) * 0.9;
+            const localZ = (Math.floor(index / columns) - (rows - 1) / 2) * 0.9;
+            const cosine = Math.cos(siteAngle);
+            const sine = Math.sin(siteAngle);
+            x += localX * cosine - localZ * sine;
+            z += localX * sine + localZ * cosine;
+            rotation +=
+              (hash01(
+                rootSeed,
+                'living-town-piece-rotation',
+                project.id,
+                index,
+              ) -
+                0.5) *
+              0.32;
+          }
+          const shape = (
+            project.kind === 'continental' ? index % 2 : index % 3
+          ) as 0 | 1 | 2;
+          const heightOffset = shape === 0 ? 0.17 : shape === 1 ? 0.5 : 0.29;
+          livingTownPieceInventory.push({
+            biome,
+            key: `${project.id}:${index}`,
+            rotation,
+            shape,
+            x,
+            y: heightAt(x, z) + heightOffset,
+            z,
+          });
+        }
+      }
+
+      let landmarkCount = 0;
+      for (const landmarkId of state.landmarkIds) {
+        if (landmarkCount >= MAX_LIVING_TOWN_LANDMARKS) break;
+        const blueprint = ALL_TOWN_BLUEPRINTS.find(
+          (definition) => definition.reward.id === landmarkId,
+        );
+        const expedition = TOWN_EXPEDITIONS.find(
+          (definition) => definition.reward.id === landmarkId,
+        );
+        const landmarkBiome = blueprint?.biome ?? expedition?.biome;
+        if (!landmarkBiome) continue;
+        const center = districtWorldPosition(landmarkBiome);
+        const angle =
+          hash01(rootSeed, 'living-town-landmark-angle', landmarkId) *
+          Math.PI *
+          2;
+        const radius =
+          16 + hash01(rootSeed, 'living-town-landmark-radius', landmarkId) * 4;
+        const x = center.x + Math.cos(angle) * radius;
+        const z = center.z + Math.sin(angle) * radius;
+        livingTownDummy.position.set(x, heightAt(x, z) + 0.78, z);
+        livingTownDummy.rotation.set(0, angle + Math.PI / 4, 0);
+        livingTownDummy.scale.setScalar(1);
+        livingTownDummy.updateMatrix();
+        livingTownLandmarks.setMatrixAt(landmarkCount, livingTownDummy.matrix);
+        livingTownLandmarks.setColorAt(
+          landmarkCount,
+          livingTownColors[landmarkBiome],
+        );
+        landmarkCount += 1;
+      }
+      livingTownLandmarks.count = landmarkCount;
+      livingTownLandmarks.instanceMatrix.needsUpdate = true;
+      if (livingTownLandmarks.instanceColor)
+        livingTownLandmarks.instanceColor.needsUpdate = true;
+
+      let hotspotCount = 0;
+      for (const hotspotId of state.visitedHotspotIds) {
+        if (hotspotCount >= MAX_LIVING_TOWN_HOTSPOTS) break;
+        const hotspot = TOWN_HOTSPOTS.find(
+          (definition) => definition.id === hotspotId,
+        );
+        if (!hotspot) continue;
+        const center = districtWorldPosition(hotspot.biome);
+        const angle =
+          hash01(rootSeed, 'living-town-hotspot-angle', hotspotId) *
+          Math.PI *
+          2;
+        const radius =
+          7 + hash01(rootSeed, 'living-town-hotspot-radius', hotspotId) * 8;
+        const x = center.x + Math.cos(angle) * radius;
+        const z = center.z + Math.sin(angle) * radius;
+        livingTownDummy.position.set(x, heightAt(x, z) + 0.12, z);
+        livingTownDummy.rotation.set(Math.PI / 2, 0, angle);
+        livingTownDummy.scale.setScalar(1);
+        livingTownDummy.updateMatrix();
+        livingTownHotspots.setMatrixAt(hotspotCount, livingTownDummy.matrix);
+        livingTownHotspots.setColorAt(
+          hotspotCount,
+          livingTownColors[hotspot.biome],
+        );
+        hotspotCount += 1;
+      }
+      livingTownHotspots.count = hotspotCount;
+      livingTownHotspots.instanceMatrix.needsUpdate = true;
+      if (livingTownHotspots.instanceColor)
+        livingTownHotspots.instanceColor.needsUpdate = true;
+      worldElement.dataset.livingTownLandmarks = String(landmarkCount);
+      worldElement.dataset.livingTownHotspots = String(hotspotCount);
+      livingTownVisualInitialized = true;
+    }
+
+    function applyLivingTownPieceMatrices(now: number) {
+      const counts = [0, 0, 0];
+      const elapsedSinceNewest = now - newestLivingTownPieceStartedAt;
+      const newestProgress = reduceMotion
+        ? 1
+        : THREE.MathUtils.clamp(elapsedSinceNewest / 850, 0, 1);
+      const easedNewestProgress = 1 - (1 - newestProgress) ** 3;
+      for (const piece of livingTownPieceInventory) {
+        const object = livingTownPieceMeshes[piece.shape];
+        const instanceIndex = counts[piece.shape];
+        if (instanceIndex >= MAX_LIVING_TOWN_PIECES) continue;
+        counts[piece.shape] += 1;
+        const newest = piece.key === newestLivingTownPieceKey;
+        const reveal = newest ? easedNewestProgress : 1;
+        const pulse =
+          newest && !reduceMotion
+            ? Math.sin(newestProgress * Math.PI) * 0.12
+            : 0;
+        livingTownDummy.position.set(
+          piece.x,
+          piece.y - (1 - reveal) * 0.62,
+          piece.z,
+        );
+        livingTownDummy.rotation.set(0, piece.rotation, 0);
+        livingTownDummy.scale.setScalar(
+          newest ? 0.08 + reveal * 0.92 + pulse : 1,
+        );
+        livingTownDummy.updateMatrix();
+        object.setMatrixAt(instanceIndex, livingTownDummy.matrix);
+        object.setColorAt(instanceIndex, livingTownColors[piece.biome]);
+      }
+      livingTownPieceMeshes.forEach((object, index) => {
+        object.count = counts[index];
+        object.instanceMatrix.needsUpdate = true;
+        if (object.instanceColor) object.instanceColor.needsUpdate = true;
+      });
+      worldElement.dataset.livingTownPieces = String(
+        livingTownPieceInventory.length,
+      );
+    }
+
+    function syncLivingTownVisuals(now: number, force = false) {
+      const nextSignature = currentLivingTownVisualSignature();
+      const changed = nextSignature !== livingTownVisualSignature;
+      if (changed) {
+        livingTownVisualSignature = nextSignature;
+        rebuildLivingTownVisualInventory(now);
+      }
+      const animating =
+        Boolean(newestLivingTownPieceKey) &&
+        !reduceMotion &&
+        now - newestLivingTownPieceStartedAt < 850;
+      if (force || changed || animating || livingTownVisualNeedsFinalFrame) {
+        applyLivingTownPieceMatrices(now);
+        if (!animating) livingTownVisualNeedsFinalFrame = false;
+      }
+    }
+
+    syncLivingTownVisuals(performance.now(), true);
+
     const cloudMaterial = new THREE.MeshStandardMaterial({
       color: '#f3f0df',
       transparent: true,
@@ -5710,7 +6258,13 @@ export function InfiniteWorld({
       roughness: 1,
     });
     const clouds = new THREE.Group();
-    for (let index = 0; index < (mobile ? 6 : 10); index += 1) {
+    const cloudCount = Math.max(
+      4,
+      Math.round(
+        (mobile ? 6 : 10) * Math.max(0.55, performanceProfile.ecologyScale),
+      ),
+    );
+    for (let index = 0; index < cloudCount; index += 1) {
       const puff = mesh(
         new THREE.DodecahedronGeometry(
           3.2 + hash01(rootSeed, 'cloud-size', index) * 5.2,
@@ -5730,7 +6284,10 @@ export function InfiniteWorld({
     scene.add(clouds);
 
     const starPositions: number[] = [];
-    const starCount = mobile ? 100 : 180;
+    const starCount = Math.max(
+      50,
+      Math.round((mobile ? 100 : 180) * performanceProfile.particleScale),
+    );
     for (let index = 0; index < starCount; index += 1) {
       const angle = hash01(rootSeed, 'star-angle', index) * Math.PI * 2;
       const radius = 170 + hash01(rootSeed, 'star-radius', index) * 290;
@@ -5782,7 +6339,7 @@ export function InfiniteWorld({
 
     const particles: THREE.Points[] = [];
     if (config.weather !== 'clear' || config.time === 'night') {
-      const count =
+      const baseParticleCount =
         config.weather === 'rain'
           ? mobile
             ? 160
@@ -5794,6 +6351,12 @@ export function InfiniteWorld({
             : mobile
               ? 35
               : 70;
+      const count = Math.max(
+        12,
+        Math.round(baseParticleCount * performanceProfile.particleScale),
+      );
+      worldElement.dataset.weatherParticles = String(count);
+      renderer.domElement.dataset.weatherParticles = String(count);
       const positions: number[] = [];
       for (let index = 0; index < count; index += 1) {
         positions.push(
@@ -5830,6 +6393,10 @@ export function InfiniteWorld({
       points.userData.baseOpacity = material.opacity;
       scene.add(points);
       particles.push(points);
+    }
+    if (particles.length === 0) {
+      worldElement.dataset.weatherParticles = '0';
+      renderer.domElement.dataset.weatherParticles = '0';
     }
 
     function makeProximityLabel(
@@ -7064,35 +7631,104 @@ export function InfiniteWorld({
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
-    function queueFixedMap() {
-      chunkQueue.length = 0;
-      for (let cz = -FIXED_CHUNK_RADIUS; cz <= FIXED_CHUNK_RADIUS; cz += 1) {
-        for (let cx = -FIXED_CHUNK_RADIUS; cx <= FIXED_CHUNK_RADIUS; cx += 1) {
-          if (!chunks.has(chunkKey(cx, cz))) chunkQueue.push([cx, cz]);
-        }
-      }
-      const selectedCx = Math.round(selectedDistrict.x / CHUNK_SIZE);
-      const selectedCz = Math.round(selectedDistrict.z / CHUNK_SIZE);
-      chunkQueue.sort(([firstX, firstZ], [secondX, secondZ]) => {
-        const firstSelectedDistance = Math.hypot(
-          firstX - selectedCx,
-          firstZ - selectedCz,
-        );
-        const secondSelectedDistance = Math.hypot(
-          secondX - selectedCx,
-          secondZ - selectedCz,
-        );
-        if (firstSelectedDistance !== secondSelectedDistance)
-          return firstSelectedDistance - secondSelectedDistance;
-        return Math.hypot(firstX, firstZ) - Math.hypot(secondX, secondZ);
-      });
+    const streamBuildRadius =
+      performanceProfile.resolved === 'high'
+        ? 5
+        : performanceProfile.resolved === 'balanced'
+          ? 4
+          : 3;
+    const streamCameraRadius = Math.max(2, streamBuildRadius - 1);
+    const streamMidpointRadius = Math.max(1, streamCameraRadius - 1);
+    let lastTerrainStreamSignature = '';
+
+    function currentTerrainFocuses(): WorldChunkFocus[] {
+      const pipCx = worldToChunkCoordinate(pip.root.position.x, CHUNK_SIZE);
+      const pipCz = worldToChunkCoordinate(pip.root.position.z, CHUNK_SIZE);
+      const cameraCx = worldToChunkCoordinate(camera.position.x, CHUNK_SIZE);
+      const cameraCz = worldToChunkCoordinate(camera.position.z, CHUNK_SIZE);
+      const midpointCx = Math.round((pipCx + cameraCx) / 2);
+      const midpointCz = Math.round((pipCz + cameraCz) / 2);
+      return [
+        {
+          buildRadius: streamBuildRadius,
+          cx: pipCx,
+          cz: pipCz,
+          priority: 0,
+          retainRadius: streamBuildRadius + 1,
+        },
+        {
+          buildRadius: streamCameraRadius,
+          cx: cameraCx,
+          cz: cameraCz,
+          priority: 0.2,
+          retainRadius: streamCameraRadius + 1,
+        },
+        {
+          buildRadius: streamMidpointRadius,
+          cx: midpointCx,
+          cz: midpointCz,
+          priority: 0.45,
+          retainRadius: streamMidpointRadius + 1,
+        },
+        {
+          buildRadius: 1,
+          cx: worldToChunkCoordinate(selectedDistrict.x, CHUNK_SIZE),
+          cz: worldToChunkCoordinate(selectedDistrict.z, CHUNK_SIZE),
+          priority: 0.8,
+          retainRadius: 2,
+        },
+      ];
     }
 
-    queueFixedMap();
-    for (let index = 0; index < Math.min(12, chunkQueue.length); index += 1) {
+    function updateTerrainDiagnostics() {
+      worldElement.dataset.loadedChunks = String(chunks.size);
+      worldElement.dataset.queuedChunks = String(chunkQueue.length);
+      renderer.domElement.dataset.loadedChunks = String(chunks.size);
+      renderer.domElement.dataset.queuedChunks = String(chunkQueue.length);
+    }
+
+    function refreshTerrainStream(force = false) {
+      const focuses = currentTerrainFocuses();
+      const signature = focuses.map(({ cx, cz }) => `${cx},${cz}`).join('|');
+      if (!force && signature === lastTerrainStreamSignature) return false;
+      lastTerrainStreamSignature = signature;
+      const revisionBefore = loadedChunkRevision;
+
+      // Keep a fully rendered 3x3 floor under Pip, plus the camera's own chunk,
+      // before releasing the previous area's hysteresis ring. This makes train
+      // and ferry arrivals safe even when they cross the continent in one frame.
+      const criticalPlan = planWorldChunkStream({
+        focuses: [
+          { ...focuses[0], buildRadius: 1, retainRadius: 1 },
+          { ...focuses[1], buildRadius: 0, retainRadius: 0 },
+        ],
+        loadedKeys: chunks.keys(),
+        mapRadius: FIXED_CHUNK_RADIUS,
+      });
+      criticalPlan.toBuild.forEach(({ cx, cz }) => makeChunk(cx, cz));
+
+      const plan = planWorldChunkStream({
+        focuses,
+        loadedKeys: chunks.keys(),
+        mapRadius: FIXED_CHUNK_RADIUS,
+      });
+      plan.toUnload.forEach(unloadChunk);
+      chunkQueue.length = 0;
+      plan.toBuild.forEach(({ cx, cz }) => chunkQueue.push([cx, cz]));
+      updateTerrainDiagnostics();
+      return loadedChunkRevision !== revisionBefore;
+    }
+
+    refreshTerrainStream(true);
+    for (
+      let index = 0;
+      index < Math.min(performanceProfile.initialChunkCount, chunkQueue.length);
+      index += 1
+    ) {
       const next = chunkQueue.shift();
       if (next) makeChunk(...next);
     }
+    updateTerrainDiagnostics();
     rebuildEcology();
 
     const matrix = new THREE.Matrix4();
@@ -7119,9 +7755,12 @@ export function InfiniteWorld({
     let elapsed = 0;
     let workBlend = 0;
     let previousWorkTargetKey = '';
-    const targetFrameDuration = 1000 / (mobile ? 24 : 30);
+    const targetFrameDuration = 1000 / performanceProfile.targetFps;
     let lastFrameAt = performance.now() - targetFrameDuration;
     let frame = 0;
+    let diagnosticFrames = 0;
+    let diagnosticWindowStartedAt = performance.now();
+    let healthyDiagnosticWindows = 0;
     const terrainWeatherTint = new THREE.Color('#ffffff');
     const terrainWetTint = new THREE.Color('#91aaa2');
     const terrainHeatTint = new THREE.Color('#e2b36f');
@@ -7153,10 +7792,16 @@ export function InfiniteWorld({
       };
     }
 
-    const normalDetailRadiusSquared = (mobile ? 72 : 100) ** 2;
-    const photoDetailRadiusSquared = (mobile ? 90 : 135) ** 2;
-    const normalCameraDetailRadiusSquared = (mobile ? 105 : 150) ** 2;
-    const photoCameraDetailRadiusSquared = (mobile ? 135 : 215) ** 2;
+    const labelsEnabled = performanceProfile.labels && !mobile;
+    const detailRadiusScale = performanceProfile.detailRadiusScale;
+    const normalDetailRadiusSquared =
+      ((mobile ? 72 : 100) * detailRadiusScale) ** 2;
+    const photoDetailRadiusSquared =
+      ((mobile ? 90 : 135) * Math.max(0.82, detailRadiusScale)) ** 2;
+    const normalCameraDetailRadiusSquared =
+      ((mobile ? 105 : 150) * detailRadiusScale) ** 2;
+    const photoCameraDetailRadiusSquared =
+      ((mobile ? 135 : 215) * Math.max(0.82, detailRadiusScale)) ** 2;
     function updateBiomeDetailVisibility() {
       const photoActive = photoModeRef.current;
       const radiusSquared = photoActive
@@ -7193,9 +7838,10 @@ export function InfiniteWorld({
         const cameraDz = camera.position.z - resident.centerZ;
         const districtNearby =
           districtDx * districtDx + districtDz * districtDz <
-            (mobile ? 58 : 78) ** 2 ||
+            ((mobile ? 58 : 78) * detailRadiusScale) ** 2 ||
           cameraDx * cameraDx + cameraDz * cameraDz <
-            (photoModeRef.current ? (mobile ? 115 : 180) : mobile ? 78 : 110) **
+            ((photoModeRef.current ? (mobile ? 115 : 180) : mobile ? 78 : 110) *
+              Math.max(0.78, detailRadiusScale)) **
               2;
         resident.root.visible = unlocked && districtNearby;
         if (!resident.root.visible) {
@@ -7222,7 +7868,10 @@ export function InfiniteWorld({
         }
         const distance = resident.root.position.distanceTo(pip.root.position);
         const near = distance < 16;
-        showLabel(resident.label, !mobile && near && !photoModeRef.current);
+        showLabel(
+          resident.label,
+          labelsEnabled && near && !photoModeRef.current,
+        );
         if (distance < nearestResidentDistance) {
           nearestResidentDistance = distance;
           nearestResidentId = resident.id;
@@ -7246,9 +7895,10 @@ export function InfiniteWorld({
         const cameraDz = camera.position.z - animal.centerZ;
         const districtNearby =
           districtDx * districtDx + districtDz * districtDz <
-            (mobile ? 62 : 84) ** 2 ||
+            ((mobile ? 62 : 84) * detailRadiusScale) ** 2 ||
           cameraDx * cameraDx + cameraDz * cameraDz <
-            (photoModeRef.current ? (mobile ? 115 : 180) : mobile ? 82 : 115) **
+            ((photoModeRef.current ? (mobile ? 115 : 180) : mobile ? 82 : 115) *
+              Math.max(0.78, detailRadiusScale)) **
               2;
         animal.root.visible = districtNearby;
         if (!districtNearby) {
@@ -7285,7 +7935,7 @@ export function InfiniteWorld({
         const distance = animal.root.position.distanceTo(pip.root.position);
         showLabel(
           animal.label,
-          !mobile && distance < 13 && !photoModeRef.current,
+          labelsEnabled && distance < 13 && !photoModeRef.current,
         );
         if (distance < 4.8 && !sightedWildlife.has(animal.definition.id)) {
           sightedWildlife.add(animal.definition.id);
@@ -7716,6 +8366,10 @@ export function InfiniteWorld({
 
     function animate() {
       const now = performance.now();
+      if (document.hidden) {
+        lastFrameAt = now;
+        return;
+      }
       const frameElapsed = now - lastFrameAt;
       if (frameElapsed < targetFrameDuration) return;
       const delta = Math.min(0.05, Math.max(0.001, frameElapsed / 1000));
@@ -7796,16 +8450,6 @@ export function InfiniteWorld({
       terrainWeatherTint.lerp(terrainSnowTint, rememberedWeather.snow * 0.2);
       const terrainMaterialSignature = `${rememberedWeather.heat.toFixed(3)}:${rememberedWeather.rain.toFixed(3)}:${rememberedWeather.snow.toFixed(3)}`;
 
-      if (chunkQueue.length > 0 && frame % 2 === 0) {
-        const next = chunkQueue.shift();
-        if (next && !chunks.has(chunkKey(...next))) makeChunk(...next);
-      }
-      if (ecologyDirty && chunkQueue.length === 0) {
-        rebuildEcology();
-        cachedBuildTargetSignature = '';
-        cachedBuildTargetUntil = 0;
-        instanceTransitionFrames = 0;
-      }
       if (
         terrainMaterial.userData.weatherSignature !== terrainMaterialSignature
       ) {
@@ -7817,8 +8461,16 @@ export function InfiniteWorld({
           rememberedWeather.rain * 0.65,
         );
         terrainMaterial.metalness = rememberedWeather.rain * 0.055;
+        coarseTerrainMaterial.color.copy(terrainWeatherTint);
+        coarseTerrainMaterial.roughness = THREE.MathUtils.lerp(
+          0.99,
+          0.72,
+          rememberedWeather.rain * 0.5,
+        );
+        coarseTerrainMaterial.metalness = rememberedWeather.rain * 0.025;
       }
       if (frame % 30 === 0) syncDecorations();
+      syncLivingTownVisuals(now);
 
       const nextBuildPieceSignature = [
         Math.round(buildProgress * 1000),
@@ -8033,7 +8685,28 @@ export function InfiniteWorld({
         delta,
       );
       const transitMoving = updateTransit(now);
-      updateBiomeDetailVisibility();
+      const terrainStreamChanged = refreshTerrainStream();
+      if (
+        chunkQueue.length > 0 &&
+        frame % performanceProfile.chunkBuildStride === 0
+      ) {
+        const next = chunkQueue.shift();
+        if (next && !chunks.has(chunkKey(...next))) makeChunk(...next);
+        updateTerrainDiagnostics();
+      }
+      if (
+        ecologyDirty &&
+        (terrainStreamChanged ||
+          chunkQueue.length === 0 ||
+          now - lastEcologyRebuildAt >= 650)
+      ) {
+        rebuildEcology();
+        cachedBuildTargetSignature = '';
+        cachedBuildTargetUntil = 0;
+        instanceTransitionFrames = 0;
+      }
+      if (frame % Math.max(4, performanceProfile.actorUpdateStride * 4) === 0)
+        updateBiomeDetailVisibility();
       const speed = transitMoving ? 4.8 : Math.hypot(velocity.x, velocity.z);
       const targetDistance = automaticBuildTarget
         ? Math.hypot(
@@ -8163,9 +8836,11 @@ export function InfiniteWorld({
           : 1;
       pip.eyeLeft.scale.y = blink;
       pip.eyeRight.scale.y = blink;
-      updateResidents();
-      updateWildlife();
-      updateSpirits();
+      if (frame % performanceProfile.actorUpdateStride === 0) {
+        updateResidents();
+        updateWildlife();
+        updateSpirits();
+      }
 
       particles.forEach((points) => {
         if (points.userData.revealWithBuild) {
@@ -8183,9 +8858,15 @@ export function InfiniteWorld({
               : 0;
         points.position.x = pip.root.position.x;
         points.position.z = pip.root.position.z;
-        if (fallSpeed > 0 && !reduceMotion) {
+        if (
+          fallSpeed > 0 &&
+          !reduceMotion &&
+          frame % performanceProfile.particleUpdateStride === 0
+        ) {
           for (let index = 0; index < attribute.count; index += 1) {
-            let y = attribute.getY(index) - delta * fallSpeed;
+            let y =
+              attribute.getY(index) -
+              delta * fallSpeed * performanceProfile.particleUpdateStride;
             if (y < 0.4)
               y =
                 13 +
@@ -8200,7 +8881,11 @@ export function InfiniteWorld({
               );
           }
           attribute.needsUpdate = true;
-        } else if (!reduceMotion) {
+        } else if (
+          fallSpeed === 0 &&
+          !reduceMotion &&
+          frame % performanceProfile.particleUpdateStride === 0
+        ) {
           points.rotation.y += delta * 0.025;
           points.position.y = Math.sin(elapsed * 0.6) * 0.16;
         }
@@ -8265,7 +8950,8 @@ export function InfiniteWorld({
         : config.camera === 'explore'
           ? 105
           : 145;
-      labelRenderer.domElement.style.display = photoActive ? 'none' : 'block';
+      labelRenderer.domElement.style.display =
+        photoActive || !labelsEnabled ? 'none' : 'block';
       if (currentViewMode !== previousViewMode) {
         if (currentViewMode === 'first') {
           // Three.js cameras look down local -Z while Pip's modeled face looks
@@ -8350,7 +9036,7 @@ export function InfiniteWorld({
           (pip.root.position.x - label.x) ** 2 +
           (pip.root.position.z - label.z) ** 2;
         const shouldShow =
-          !mobile &&
+          labelsEnabled &&
           !photoActive &&
           ((label === nearestLabel && distanceSquared < 46 ** 2) ||
             (label.biome === config.biome && distanceSquared < 28 ** 2));
@@ -8362,7 +9048,71 @@ export function InfiniteWorld({
       }
       if (controls.enabled) controls.update();
       renderer.render(scene, camera);
-      if (!mobile) labelRenderer.render(scene, camera);
+      if (labelsEnabled && frame % performanceProfile.labelFrameStride === 0)
+        labelRenderer.render(scene, camera);
+      diagnosticFrames += 1;
+      const diagnosticElapsed = now - diagnosticWindowStartedAt;
+      if (diagnosticElapsed >= 2_500) {
+        const measuredFps = (diagnosticFrames * 1_000) / diagnosticElapsed;
+        const fpsValue = measuredFps.toFixed(0);
+        worldElement.dataset.renderFps = fpsValue;
+        worldElement.dataset.renderDpr = renderDpr.toFixed(2);
+        worldElement.dataset.renderCalls = String(renderer.info.render.calls);
+        worldElement.dataset.renderTriangles = String(
+          renderer.info.render.triangles,
+        );
+        renderer.domElement.dataset.renderFps = fpsValue;
+        renderer.domElement.dataset.renderDpr = renderDpr.toFixed(2);
+        renderer.domElement.dataset.renderCalls = String(
+          renderer.info.render.calls,
+        );
+        renderer.domElement.dataset.renderTriangles = String(
+          renderer.info.render.triangles,
+        );
+
+        if (qualityMode === 'auto') {
+          if (
+            measuredFps < performanceProfile.targetFps * 0.78 &&
+            renderDpr > performanceProfile.minDpr + 0.04
+          ) {
+            renderDpr = Math.max(performanceProfile.minDpr, renderDpr - 0.15);
+            renderer.setPixelRatio(renderDpr);
+            resize();
+            healthyDiagnosticWindows = 0;
+            worldElement.dataset.adaptiveStatus = 'reduced-resolution';
+            renderer.domElement.dataset.adaptiveStatus = 'reduced-resolution';
+          } else if (
+            measuredFps >= performanceProfile.targetFps * 0.94 &&
+            renderDpr <
+              Math.min(window.devicePixelRatio, performanceProfile.maxDpr) -
+                0.04
+          ) {
+            healthyDiagnosticWindows += 1;
+            if (healthyDiagnosticWindows >= 4) {
+              renderDpr = Math.min(
+                window.devicePixelRatio,
+                performanceProfile.maxDpr,
+                renderDpr + 0.1,
+              );
+              renderer.setPixelRatio(renderDpr);
+              resize();
+              healthyDiagnosticWindows = 0;
+              worldElement.dataset.adaptiveStatus = 'restored-resolution';
+              renderer.domElement.dataset.adaptiveStatus =
+                'restored-resolution';
+            }
+          } else {
+            healthyDiagnosticWindows = 0;
+            worldElement.dataset.adaptiveStatus = 'steady';
+            renderer.domElement.dataset.adaptiveStatus = 'steady';
+          }
+        } else {
+          worldElement.dataset.adaptiveStatus = 'fixed';
+          renderer.domElement.dataset.adaptiveStatus = 'fixed';
+        }
+        diagnosticFrames = 0;
+        diagnosticWindowStartedAt = now;
+      }
       if (frame % 45 === 0) {
         const locationSnapshot = playerLocationSnapshot();
         const nextPhaseLabel =
@@ -8442,7 +9192,7 @@ export function InfiniteWorld({
       setMouseCaptured(false);
       setMouseLookFallback(false);
     };
-  }, [config, season, seed]);
+  }, [config, qualityMode, season, seed]);
 
   return (
     <div ref={mountRef} className="procedural-world absolute inset-0">

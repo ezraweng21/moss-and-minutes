@@ -1,4 +1,42 @@
 import { BIOME_ATLAS, type BiomeId } from './world-config';
+import {
+  ALL_EXPANSION_UNLOCKS,
+  BLUEPRINT_BY_ID,
+  COMMISSION_BY_ID,
+  CONTINENTAL_WORK_BY_ID,
+  EXPANSION_UNLOCK_BY_ID,
+  EXPEDITION_BY_ID,
+  HOTSPOT_BY_ID,
+  type ContinentalWorkState,
+  type TownBlueprintState,
+  type TownCommissionState,
+  type TownExpeditionState,
+  type TownHotspotState,
+} from './living-town-expansion';
+
+export {
+  ALL_EXPANSION_UNLOCKS,
+  ALL_TOWN_BLUEPRINTS,
+  CONTINENTAL_WORKS,
+  TOWN_BLUEPRINTS,
+  TOWN_COMMISSIONS,
+  TOWN_EXPEDITIONS,
+  TOWN_HOTSPOTS,
+} from './living-town-expansion';
+export type {
+  ContinentalWorkDefinition,
+  ContinentalWorkState,
+  TownBlueprintDefinition,
+  TownBlueprintState,
+  TownCommissionDefinition,
+  TownCommissionState,
+  TownExpeditionDefinition,
+  TownExpeditionState,
+  TownHotspotDefinition,
+  TownHotspotState,
+  TownUnlockDefinition,
+  TownUnlockKind,
+} from './living-town-expansion';
 
 export type TownResourceId =
   | 'timber'
@@ -102,7 +140,12 @@ export type TownChronicleKind =
   | 'quest'
   | 'resident'
   | 'festival'
-  | 'ecology';
+  | 'ecology'
+  | 'blueprint'
+  | 'works'
+  | 'commission'
+  | 'expedition'
+  | 'discovery';
 
 export type TownChronicleEntry = {
   id: string;
@@ -120,6 +163,12 @@ export type LivingTownState = {
   bonds: ResidentBondState[];
   quests: TownQuestState[];
   ecology: TownEcologyState[];
+  blueprints: TownBlueprintState[];
+  continentalWorks: ContinentalWorkState[];
+  commissions: TownCommissionState[];
+  hotspots: TownHotspotState[];
+  expeditions: TownExpeditionState[];
+  unlocks: string[];
   chronicle: TownChronicleEntry[];
   recentSessionIds: string[];
 };
@@ -137,10 +186,36 @@ export type LivingTownAdvanceResult = {
   summary: string;
   rewards: ResourceReward[];
   completedProjectIds: string[];
+  completedExpansionIds: string[];
+  placedExpansionPieces: string[];
   advancedQuestIds: string[];
   residentId: string | null;
   chronicleEntry: TownChronicleEntry | null;
   duplicate: boolean;
+};
+
+export type LivingTownActionResult = {
+  state: LivingTownState;
+  changed: boolean;
+  summary: string;
+  rewards: ResourceReward[];
+  unlockId: string | null;
+  chronicleEntry?: TownChronicleEntry;
+};
+
+export type LivingTownVisualProject = {
+  id: string;
+  kind: 'neighborhood' | 'continental';
+  biomes: readonly BiomeId[];
+  piecesBuilt: number;
+  totalPieces: number;
+  completed: boolean;
+};
+
+export type LivingTownVisualState = {
+  projects: LivingTownVisualProject[];
+  landmarkIds: string[];
+  visitedHotspotIds: string[];
 };
 
 export type TalkToResidentResult = {
@@ -193,6 +268,7 @@ const MINUTE_COUNT_CAP = 10_000_000;
 const ECOLOGY_CAP = 100;
 const CHRONICLE_CAP = 48;
 const RECENT_SESSION_CAP = 64;
+const HOTSPOT_VISIT_CAP = 999;
 const TEXT_CAP = 140;
 const TASK_TITLE_CAP = 72;
 const EVENT_SLOT_DAYS = 4;
@@ -1615,6 +1691,11 @@ const CHRONICLE_KINDS = new Set<TownChronicleKind>([
   'resident',
   'festival',
   'ecology',
+  'blueprint',
+  'works',
+  'commission',
+  'expedition',
+  'discovery',
 ]);
 
 function clampNumber(value: unknown, minimum: number, maximum: number) {
@@ -1698,6 +1779,12 @@ export function createDefaultLivingTownState(): LivingTownState {
     bonds: [],
     quests: [],
     ecology: BIOME_IDS.map(defaultEcology),
+    blueprints: [],
+    continentalWorks: [],
+    commissions: [],
+    hotspots: [],
+    expeditions: [],
+    unlocks: [],
     chronicle: [],
     recentSessionIds: [],
   };
@@ -1802,6 +1889,193 @@ function normalizeEcology(value: unknown): TownEcologyState[] {
   return BIOME_IDS.map((biome) => byBiome.get(biome) ?? defaultEcology(biome));
 }
 
+function normalizeBlueprints(value: unknown): TownBlueprintState[] {
+  const candidates = Array.isArray(value) ? value : [];
+  const byBiome = new Map<BiomeId, TownBlueprintState>();
+  for (const item of candidates.slice(0, BIOME_IDS.length * 4)) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<TownBlueprintState>;
+    if (typeof candidate.id !== 'string') continue;
+    const definition = BLUEPRINT_BY_ID.get(candidate.id);
+    const startedAt = normalizeIsoDate(candidate.startedAt);
+    if (!definition || !startedAt) continue;
+    const piecesBuilt = clampInteger(
+      candidate.piecesBuilt,
+      0,
+      definition.pieces.length,
+    );
+    const completedAt =
+      piecesBuilt >= definition.pieces.length
+        ? (normalizeIsoDate(candidate.completedAt) ?? startedAt)
+        : null;
+    const next: TownBlueprintState = {
+      id: definition.id,
+      piecesBuilt,
+      startedAt,
+      ...(completedAt ? { completedAt } : {}),
+    };
+    const existing = byBiome.get(definition.biome);
+    if (!existing || next.piecesBuilt > existing.piecesBuilt)
+      byBiome.set(definition.biome, next);
+  }
+  return BIOME_IDS.flatMap((biome) => {
+    const item = byBiome.get(biome);
+    return item ? [item] : [];
+  });
+}
+
+function normalizeContinentalWorks(value: unknown): ContinentalWorkState[] {
+  const candidates = Array.isArray(value) ? value : [];
+  const byId = new Map<string, ContinentalWorkState>();
+  for (const item of candidates.slice(0, CONTINENTAL_WORK_BY_ID.size * 3)) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<ContinentalWorkState>;
+    if (typeof candidate.id !== 'string') continue;
+    const definition = CONTINENTAL_WORK_BY_ID.get(candidate.id);
+    const startedAt = normalizeIsoDate(candidate.startedAt);
+    if (!definition || !startedAt) continue;
+    const piecesBuilt = clampInteger(
+      candidate.piecesBuilt,
+      0,
+      definition.pieces.length,
+    );
+    const completedAt =
+      piecesBuilt >= definition.pieces.length
+        ? (normalizeIsoDate(candidate.completedAt) ?? startedAt)
+        : null;
+    const next: ContinentalWorkState = {
+      id: definition.id,
+      piecesBuilt,
+      startedAt,
+      ...(completedAt ? { completedAt } : {}),
+    };
+    const existing = byId.get(definition.id);
+    if (!existing || next.piecesBuilt > existing.piecesBuilt)
+      byId.set(definition.id, next);
+  }
+  return [...byId.values()];
+}
+
+function normalizeCommissions(value: unknown): TownCommissionState[] {
+  const candidates = Array.isArray(value) ? value : [];
+  const byId = new Map<string, TownCommissionState>();
+  for (const item of candidates.slice(0, COMMISSION_BY_ID.size * 3)) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<TownCommissionState>;
+    if (typeof candidate.id !== 'string') continue;
+    const definition = COMMISSION_BY_ID.get(candidate.id);
+    const acceptedAt = normalizeIsoDate(candidate.acceptedAt);
+    if (!definition || !acceptedAt) continue;
+    const progress = clampInteger(candidate.progress, 0, definition.target);
+    const claimed = candidate.claimed === true && progress >= definition.target;
+    const claimedAt = claimed
+      ? (normalizeIsoDate(candidate.claimedAt) ?? acceptedAt)
+      : null;
+    const next: TownCommissionState = {
+      id: definition.id,
+      progress,
+      acceptedAt,
+      claimed,
+      ...(claimedAt ? { claimedAt } : {}),
+    };
+    const existing = byId.get(definition.id);
+    if (!existing || next.progress > existing.progress || next.claimed)
+      byId.set(definition.id, next);
+  }
+  return [...byId.values()];
+}
+
+function normalizeHotspots(value: unknown): TownHotspotState[] {
+  const candidates = Array.isArray(value) ? value : [];
+  const byId = new Map<string, TownHotspotState>();
+  for (const item of candidates.slice(0, HOTSPOT_BY_ID.size * 3)) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<TownHotspotState>;
+    if (typeof candidate.id !== 'string' || !HOTSPOT_BY_ID.has(candidate.id))
+      continue;
+    const firstVisitedAt = normalizeIsoDate(candidate.firstVisitedAt);
+    const lastVisitedAt = normalizeIsoDate(candidate.lastVisitedAt);
+    if (!firstVisitedAt || !lastVisitedAt) continue;
+    const next: TownHotspotState = {
+      id: candidate.id,
+      visits: clampInteger(candidate.visits, 1, HOTSPOT_VISIT_CAP),
+      firstVisitedAt,
+      lastVisitedAt:
+        lastVisitedAt < firstVisitedAt ? firstVisitedAt : lastVisitedAt,
+    };
+    const existing = byId.get(candidate.id);
+    if (!existing || next.visits > existing.visits)
+      byId.set(candidate.id, next);
+  }
+  return [...byId.values()];
+}
+
+function normalizeExpeditions(value: unknown): TownExpeditionState[] {
+  const candidates = Array.isArray(value) ? value : [];
+  const byBiome = new Map<BiomeId, TownExpeditionState>();
+  for (const item of candidates.slice(0, EXPEDITION_BY_ID.size * 3)) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<TownExpeditionState>;
+    if (typeof candidate.id !== 'string') continue;
+    const definition = EXPEDITION_BY_ID.get(candidate.id);
+    const startedAt = normalizeIsoDate(candidate.startedAt);
+    if (!definition || !startedAt) continue;
+    const stepsCompleted = clampInteger(
+      candidate.stepsCompleted,
+      0,
+      definition.steps.length,
+    );
+    const completedAt =
+      stepsCompleted >= definition.steps.length
+        ? (normalizeIsoDate(candidate.completedAt) ?? startedAt)
+        : null;
+    const next: TownExpeditionState = {
+      id: definition.id,
+      stepsCompleted,
+      startedAt,
+      ...(completedAt ? { completedAt } : {}),
+    };
+    const existing = byBiome.get(definition.biome);
+    if (!existing || next.stepsCompleted > existing.stepsCompleted)
+      byBiome.set(definition.biome, next);
+  }
+  return BIOME_IDS.flatMap((biome) => {
+    const item = byBiome.get(biome);
+    return item ? [item] : [];
+  });
+}
+
+function deriveExpansionUnlocks(
+  blueprints: TownBlueprintState[],
+  continentalWorks: ContinentalWorkState[],
+  commissions: TownCommissionState[],
+  expeditions: TownExpeditionState[],
+) {
+  const ids = new Set<string>();
+  for (const state of blueprints) {
+    const definition = BLUEPRINT_BY_ID.get(state.id);
+    if (definition && state.piecesBuilt >= definition.pieces.length)
+      ids.add(definition.reward.id);
+  }
+  for (const state of continentalWorks) {
+    const definition = CONTINENTAL_WORK_BY_ID.get(state.id);
+    if (definition && state.piecesBuilt >= definition.pieces.length)
+      ids.add(definition.reward.id);
+  }
+  for (const state of commissions) {
+    const definition = COMMISSION_BY_ID.get(state.id);
+    if (definition && state.claimed) ids.add(definition.unlock.id);
+  }
+  for (const state of expeditions) {
+    const definition = EXPEDITION_BY_ID.get(state.id);
+    if (definition && state.stepsCompleted >= definition.steps.length)
+      ids.add(definition.reward.id);
+  }
+  return ALL_EXPANSION_UNLOCKS.flatMap((definition) =>
+    ids.has(definition.id) ? [definition.id] : [],
+  );
+}
+
 function normalizeChronicle(value: unknown): TownChronicleEntry[] {
   const candidates = Array.isArray(value)
     ? value.slice(-CHRONICLE_CAP * 3)
@@ -1872,6 +2146,13 @@ export function normalizeLivingTownState(value: unknown): LivingTownState {
       ),
     ]),
   ) as Record<TownResourceId, number>;
+  const blueprints = normalizeBlueprints(candidate.blueprints);
+  const continentalWorks = normalizeContinentalWorks(
+    candidate.continentalWorks,
+  );
+  const commissions = normalizeCommissions(candidate.commissions);
+  const hotspots = normalizeHotspots(candidate.hotspots);
+  const expeditions = normalizeExpeditions(candidate.expeditions);
   return {
     version: 1,
     resources,
@@ -1879,6 +2160,17 @@ export function normalizeLivingTownState(value: unknown): LivingTownState {
     bonds: normalizeBonds(candidate.bonds),
     quests: normalizeQuests(candidate.quests),
     ecology: normalizeEcology(candidate.ecology),
+    blueprints,
+    continentalWorks,
+    commissions,
+    hotspots,
+    expeditions,
+    unlocks: deriveExpansionUnlocks(
+      blueprints,
+      continentalWorks,
+      commissions,
+      expeditions,
+    ),
     chronicle: normalizeChronicle(candidate.chronicle),
     recentSessionIds: normalizeRecentSessionIds(candidate.recentSessionIds),
   };
@@ -1927,6 +2219,87 @@ export function getResidentBondState(
       xp: 0,
     }
   );
+}
+
+export function getTownBlueprintState(state: LivingTownState, biome: BiomeId) {
+  return state.blueprints.find(
+    (item) => BLUEPRINT_BY_ID.get(item.id)?.biome === biome,
+  );
+}
+
+export function getContinentalWorkState(
+  state: LivingTownState,
+  workId: string,
+) {
+  return state.continentalWorks.find((item) => item.id === workId);
+}
+
+export function getTownCommissionState(
+  state: LivingTownState,
+  commissionId: string,
+) {
+  return state.commissions.find((item) => item.id === commissionId);
+}
+
+export function getTownExpeditionState(state: LivingTownState, biome: BiomeId) {
+  return state.expeditions.find(
+    (item) => EXPEDITION_BY_ID.get(item.id)?.biome === biome,
+  );
+}
+
+export function getTownHotspotState(state: LivingTownState, hotspotId: string) {
+  return state.hotspots.find((item) => item.id === hotspotId);
+}
+
+export function getTownUnlocks(state: LivingTownState) {
+  return state.unlocks.flatMap((id) => {
+    const definition = EXPANSION_UNLOCK_BY_ID.get(id);
+    return definition ? [definition] : [];
+  });
+}
+
+export function getLivingTownVisualState(
+  value: LivingTownState,
+): LivingTownVisualState {
+  const state = normalizeLivingTownState(value);
+  return {
+    projects: [
+      ...state.blueprints.flatMap((item): LivingTownVisualProject[] => {
+        const definition = BLUEPRINT_BY_ID.get(item.id);
+        return definition
+          ? [
+              {
+                id: item.id,
+                kind: 'neighborhood',
+                biomes: [definition.biome],
+                piecesBuilt: item.piecesBuilt,
+                totalPieces: definition.pieces.length,
+                completed: item.piecesBuilt >= definition.pieces.length,
+              },
+            ]
+          : [];
+      }),
+      ...state.continentalWorks.flatMap((item): LivingTownVisualProject[] => {
+        const definition = CONTINENTAL_WORK_BY_ID.get(item.id);
+        return definition
+          ? [
+              {
+                id: item.id,
+                kind: 'continental',
+                biomes: definition.biomes,
+                piecesBuilt: item.piecesBuilt,
+                totalPieces: definition.pieces.length,
+                completed: item.piecesBuilt >= definition.pieces.length,
+              },
+            ]
+          : [];
+      }),
+    ],
+    landmarkIds: state.unlocks.filter(
+      (id) => EXPANSION_UNLOCK_BY_ID.get(id)?.kind === 'landmark',
+    ),
+    visitedHotspotIds: state.hotspots.map((item) => item.id),
+  };
 }
 
 function normalizeSessionId(value: unknown) {
@@ -2018,6 +2391,30 @@ function applyRewards(
   return next;
 }
 
+function canAfford(
+  resources: Record<TownResourceId, number>,
+  costs: readonly ResourceReward[],
+) {
+  return mergeRewards(costs).every(
+    (item) => resources[item.resource] >= item.amount,
+  );
+}
+
+function spendResources(
+  resources: Record<TownResourceId, number>,
+  costs: readonly ResourceReward[],
+) {
+  const next = { ...resources };
+  for (const item of mergeRewards(costs)) {
+    next[item.resource] = clampInteger(
+      next[item.resource] - item.amount,
+      0,
+      RESOURCE_CAP,
+    );
+  }
+  return next;
+}
+
 function upsertQuestState(states: TownQuestState[], next: TownQuestState) {
   const index = states.findIndex((item) => item.id === next.id);
   if (index < 0) return [...states, next];
@@ -2076,6 +2473,398 @@ function questProgressAfterSession(
   }
 }
 
+function unchangedAction(
+  state: LivingTownState,
+  summary: string,
+): LivingTownActionResult {
+  return {
+    state,
+    changed: false,
+    summary,
+    rewards: [],
+    unlockId: null,
+  };
+}
+
+export function startTownBlueprint(
+  value: LivingTownState,
+  blueprintId: string,
+  now: Date | string = new Date(),
+): LivingTownActionResult {
+  const state = normalizeLivingTownState(value);
+  const definition = BLUEPRINT_BY_ID.get(blueprintId);
+  if (!definition)
+    return unchangedAction(
+      state,
+      'That neighborhood blueprint is not in the atlas.',
+    );
+  if (getTownBlueprintState(state, definition.biome))
+    return unchangedAction(
+      state,
+      `${LIVING_TOWNS[definition.biome].name} has already committed to a neighborhood branch.`,
+    );
+  if (getTownSettlementState(state, definition.biome).stage < 1)
+    return unchangedAction(
+      state,
+      'Raise the first town chapter before choosing its neighborhood branch.',
+    );
+  if (!canAfford(state.resources, definition.cost))
+    return unchangedAction(
+      state,
+      `${definition.name} needs more materials in the town stores.`,
+    );
+  const at = safeDate(now);
+  const chronicleEntry: TownChronicleEntry = {
+    id: `blueprint-${definition.id}-${Math.floor(at.getTime() / 1000)}`,
+    at: at.toISOString(),
+    biome: definition.biome,
+    kind: 'blueprint',
+    title: `${definition.name} chosen`,
+    detail: safeText(
+      `The town committed its materials. Pip will now place ${definition.pieces.length} named pieces, one matching focus session at a time.`,
+    ),
+  };
+  return {
+    state: {
+      ...state,
+      resources: spendResources(state.resources, definition.cost),
+      blueprints: [
+        ...state.blueprints,
+        {
+          id: definition.id,
+          piecesBuilt: 0,
+          startedAt: at.toISOString(),
+        },
+      ],
+      chronicle: appendChronicle(state.chronicle, chronicleEntry),
+    },
+    changed: true,
+    summary: `${definition.name} selected. Its materials were moved to Pip’s build queue.`,
+    rewards: [],
+    unlockId: null,
+    chronicleEntry,
+  };
+}
+
+export function startContinentalWork(
+  value: LivingTownState,
+  workId: string,
+  now: Date | string = new Date(),
+): LivingTownActionResult {
+  const state = normalizeLivingTownState(value);
+  const definition = CONTINENTAL_WORK_BY_ID.get(workId);
+  if (!definition)
+    return unchangedAction(state, 'That Continental Work is not in the atlas.');
+  if (getContinentalWorkState(state, workId))
+    return unchangedAction(
+      state,
+      `${definition.name} is already in the works ledger.`,
+    );
+  const completedBlueprints = state.blueprints.filter((item) => {
+    const blueprint = BLUEPRINT_BY_ID.get(item.id);
+    return blueprint && item.piecesBuilt >= blueprint.pieces.length;
+  }).length;
+  if (completedBlueprints < definition.requiresCompletedBlueprints)
+    return unchangedAction(
+      state,
+      `${definition.name} needs ${definition.requiresCompletedBlueprints} completed neighborhood${definition.requiresCompletedBlueprints === 1 ? '' : 's'}.`,
+    );
+  if (definition.prerequisiteId) {
+    const prerequisite = getContinentalWorkState(
+      state,
+      definition.prerequisiteId,
+    );
+    const prerequisiteDefinition = CONTINENTAL_WORK_BY_ID.get(
+      definition.prerequisiteId,
+    );
+    if (
+      !prerequisite ||
+      !prerequisiteDefinition ||
+      prerequisite.piecesBuilt < prerequisiteDefinition.pieces.length
+    )
+      return unchangedAction(
+        state,
+        'Complete the previous Continental Work before opening this route.',
+      );
+  }
+  const activeWork = state.continentalWorks.find((item) => {
+    const activeDefinition = CONTINENTAL_WORK_BY_ID.get(item.id);
+    return (
+      activeDefinition && item.piecesBuilt < activeDefinition.pieces.length
+    );
+  });
+  if (activeWork)
+    return unchangedAction(
+      state,
+      'The continental crew can safely build only one major route at a time.',
+    );
+  if (!canAfford(state.resources, definition.cost))
+    return unchangedAction(
+      state,
+      `${definition.name} needs more shared materials.`,
+    );
+  const at = safeDate(now);
+  const chronicleEntry: TownChronicleEntry = {
+    id: `works-${definition.id}-${Math.floor(at.getTime() / 1000)}`,
+    at: at.toISOString(),
+    biome: definition.biomes[0],
+    kind: 'works',
+    title: `${definition.name} chartered`,
+    detail: safeText(
+      `${definition.pieces.length} cross-biome pieces entered the shared construction ledger.`,
+    ),
+  };
+  return {
+    state: {
+      ...state,
+      resources: spendResources(state.resources, definition.cost),
+      continentalWorks: [
+        ...state.continentalWorks,
+        {
+          id: definition.id,
+          piecesBuilt: 0,
+          startedAt: at.toISOString(),
+        },
+      ],
+      chronicle: appendChronicle(state.chronicle, chronicleEntry),
+    },
+    changed: true,
+    summary: `${definition.name} chartered. Focus in either connected biome to place its parts.`,
+    rewards: [],
+    unlockId: null,
+    chronicleEntry,
+  };
+}
+
+export function acceptTownCommission(
+  value: LivingTownState,
+  commissionId: string,
+  now: Date | string = new Date(),
+): LivingTownActionResult {
+  const state = normalizeLivingTownState(value);
+  const definition = COMMISSION_BY_ID.get(commissionId);
+  if (!definition)
+    return unchangedAction(
+      state,
+      'That resident commission is no longer posted.',
+    );
+  if (getTownCommissionState(state, commissionId))
+    return unchangedAction(
+      state,
+      `${definition.title} is already in your field journal.`,
+    );
+  const resident = RESIDENT_BY_ID.get(definition.residentId);
+  if (
+    !resident ||
+    getTownSettlementState(state, definition.biome).stage < resident.unlockStage
+  )
+    return unchangedAction(
+      state,
+      'Meet this resident before accepting their commission.',
+    );
+  const at = safeDate(now);
+  return {
+    state: {
+      ...state,
+      commissions: [
+        ...state.commissions,
+        {
+          id: definition.id,
+          progress: 0,
+          acceptedAt: at.toISOString(),
+          claimed: false,
+        },
+      ],
+    },
+    changed: true,
+    summary: `${definition.title} accepted. Matching focus sessions now advance it.`,
+    rewards: [],
+    unlockId: null,
+  };
+}
+
+export function claimTownCommission(
+  value: LivingTownState,
+  commissionId: string,
+  now: Date | string = new Date(),
+): LivingTownActionResult {
+  const state = normalizeLivingTownState(value);
+  const definition = COMMISSION_BY_ID.get(commissionId);
+  const current = getTownCommissionState(state, commissionId);
+  if (!definition || !current)
+    return unchangedAction(
+      state,
+      'Accept this commission before collecting it.',
+    );
+  if (current.claimed)
+    return unchangedAction(state, `${definition.title} was already collected.`);
+  if (current.progress < definition.target)
+    return unchangedAction(state, `${definition.title} is still in progress.`);
+  const at = safeDate(now);
+  const chronicleEntry: TownChronicleEntry = {
+    id: `commission-${definition.id}-${Math.floor(at.getTime() / 1000)}`,
+    at: at.toISOString(),
+    biome: definition.biome,
+    kind: 'commission',
+    title: definition.title,
+    detail: safeText(
+      `${definition.unlock.label} joined the permanent town collection, along with the resident’s material reward.`,
+    ),
+  };
+  const rewards = mergeRewards(definition.reward);
+  return {
+    state: {
+      ...state,
+      resources: applyRewards(state.resources, rewards),
+      commissions: state.commissions.map((item) =>
+        item.id === commissionId
+          ? { ...item, claimed: true, claimedAt: at.toISOString() }
+          : item,
+      ),
+      unlocks: [...new Set([...state.unlocks, definition.unlock.id])],
+      chronicle: appendChronicle(state.chronicle, chronicleEntry),
+    },
+    changed: true,
+    summary: `${definition.title} complete — ${definition.unlock.label} is now yours.`,
+    rewards,
+    unlockId: definition.unlock.id,
+    chronicleEntry,
+  };
+}
+
+export function visitTownHotspot(
+  value: LivingTownState,
+  hotspotId: string,
+  now: Date | string = new Date(),
+): LivingTownActionResult {
+  const state = normalizeLivingTownState(value);
+  const definition = HOTSPOT_BY_ID.get(hotspotId);
+  if (!definition)
+    return unchangedAction(
+      state,
+      'That interactive place is not in the town atlas.',
+    );
+  if (
+    getTownSettlementState(state, definition.biome).stage <
+    definition.unlockStage
+  )
+    return unchangedAction(
+      state,
+      `${definition.name} opens at town chapter ${definition.unlockStage}.`,
+    );
+  const at = safeDate(now);
+  const existing = getTownHotspotState(state, hotspotId);
+  const firstVisit = !existing;
+  const nextHotspot: TownHotspotState = existing
+    ? {
+        ...existing,
+        visits: clampInteger(existing.visits + 1, 1, HOTSPOT_VISIT_CAP),
+        lastVisitedAt: at.toISOString(),
+      }
+    : {
+        id: hotspotId,
+        visits: 1,
+        firstVisitedAt: at.toISOString(),
+        lastVisitedAt: at.toISOString(),
+      };
+  const rewards =
+    firstVisit && definition.firstReward
+      ? mergeRewards([definition.firstReward])
+      : [];
+  const chronicleEntry: TownChronicleEntry | undefined = firstVisit
+    ? {
+        id: `discovery-${definition.id}`,
+        at: at.toISOString(),
+        biome: definition.biome,
+        kind: 'discovery',
+        title: definition.name,
+        detail: safeText(definition.result),
+      }
+    : undefined;
+  return {
+    state: {
+      ...state,
+      resources: applyRewards(state.resources, rewards),
+      hotspots: existing
+        ? state.hotspots.map((item) =>
+            item.id === hotspotId ? nextHotspot : item,
+          )
+        : [...state.hotspots, nextHotspot],
+      chronicle: chronicleEntry
+        ? appendChronicle(state.chronicle, chronicleEntry)
+        : state.chronicle,
+    },
+    changed: true,
+    summary: `${definition.action}: ${definition.result}${firstVisit && rewards.length ? ' First-visit supplies were added to town stores.' : ''}`,
+    rewards,
+    unlockId: null,
+    ...(chronicleEntry ? { chronicleEntry } : {}),
+  };
+}
+
+export function startTownExpedition(
+  value: LivingTownState,
+  expeditionId: string,
+  now: Date | string = new Date(),
+): LivingTownActionResult {
+  const state = normalizeLivingTownState(value);
+  const definition = EXPEDITION_BY_ID.get(expeditionId);
+  if (!definition)
+    return unchangedAction(state, 'That expedition is not in the atlas.');
+  if (getTownExpeditionState(state, definition.biome))
+    return unchangedAction(
+      state,
+      'This biome already has an expedition trail underway.',
+    );
+  if (
+    getTownSettlementState(state, definition.biome).stage <
+    definition.unlockStage
+  )
+    return unchangedAction(
+      state,
+      `Raise town chapter ${definition.unlockStage} before leaving on this trail.`,
+    );
+  const supplies: readonly ResourceReward[] = [
+    { resource: 'provisions', amount: definition.supplyCost },
+  ];
+  if (!canAfford(state.resources, supplies))
+    return unchangedAction(
+      state,
+      `${definition.name} needs ${definition.supplyCost} Provisions.`,
+    );
+  const at = safeDate(now);
+  const chronicleEntry: TownChronicleEntry = {
+    id: `expedition-${definition.id}-${Math.floor(at.getTime() / 1000)}`,
+    at: at.toISOString(),
+    biome: definition.biome,
+    kind: 'expedition',
+    title: `${definition.name} begun`,
+    detail: safeText(
+      `Supplies packed. Each matching focus session will recover one of ${definition.steps.length} map fragments.`,
+    ),
+  };
+  return {
+    state: {
+      ...state,
+      resources: spendResources(state.resources, supplies),
+      expeditions: [
+        ...state.expeditions,
+        {
+          id: definition.id,
+          stepsCompleted: 0,
+          startedAt: at.toISOString(),
+        },
+      ],
+      chronicle: appendChronicle(state.chronicle, chronicleEntry),
+    },
+    changed: true,
+    summary: `${definition.name} begun. The next focus session here can uncover fragment one.`,
+    rewards: [],
+    unlockId: null,
+    chronicleEntry,
+  };
+}
+
 export function advanceLivingTownAfterSession(
   value: LivingTownState,
   input: LivingTownSessionInput,
@@ -2089,6 +2878,8 @@ export function advanceLivingTownAfterSession(
       summary: 'That focus session is already part of the town.',
       rewards: [],
       completedProjectIds: [],
+      completedExpansionIds: [],
+      placedExpansionPieces: [],
       advancedQuestIds: [],
       residentId: null,
       chronicleEntry:
@@ -2144,6 +2935,163 @@ export function advanceLivingTownAfterSession(
     0,
     100,
   );
+
+  let blueprints = [...state.blueprints];
+  let continentalWorks = [...state.continentalWorks];
+  let commissions = [...state.commissions];
+  let expeditions = [...state.expeditions];
+  const completedExpansionIds: string[] = [];
+  const placedExpansionPieces: string[] = [];
+  const expansionChronicleEntries: TownChronicleEntry[] = [];
+  const expansionEntrySuffix =
+    sessionId ??
+    `${biome}-${settlement.sessions}-${Math.floor(completedAt.getTime() / 1000)}`;
+
+  // Pip places one construction component per completed focus session. A local
+  // neighborhood takes priority; once it is finished, matching Continental
+  // Works receive the next piece. This keeps the animation/story beat legible.
+  const localBlueprintState = getTownBlueprintState(state, biome);
+  const localBlueprint = localBlueprintState
+    ? BLUEPRINT_BY_ID.get(localBlueprintState.id)
+    : undefined;
+  let placedConstructionPiece = false;
+  if (
+    localBlueprintState &&
+    localBlueprint &&
+    localBlueprintState.piecesBuilt < localBlueprint.pieces.length
+  ) {
+    const piece = localBlueprint.pieces[localBlueprintState.piecesBuilt];
+    const piecesBuilt = localBlueprintState.piecesBuilt + 1;
+    const complete = piecesBuilt >= localBlueprint.pieces.length;
+    blueprints = blueprints.map((item) =>
+      item.id === localBlueprintState.id
+        ? {
+            ...item,
+            piecesBuilt,
+            ...(complete ? { completedAt: completedAt.toISOString() } : {}),
+          }
+        : item,
+    );
+    placedExpansionPieces.push(piece);
+    placedConstructionPiece = true;
+    if (complete) {
+      completedExpansionIds.push(localBlueprint.id);
+      expansionChronicleEntries.push({
+        id: `blueprint-complete-${localBlueprint.id}-${expansionEntrySuffix}`,
+        at: completedAt.toISOString(),
+        biome,
+        kind: 'blueprint',
+        title: `${localBlueprint.name} completed`,
+        detail: safeText(
+          `${piece} was the final component. ${localBlueprint.reward.label} is now recorded in the permanent town collection.`,
+        ),
+      });
+    }
+  }
+
+  if (!placedConstructionPiece) {
+    const activeWorkState = state.continentalWorks.find((item) => {
+      const work = CONTINENTAL_WORK_BY_ID.get(item.id);
+      return (
+        work &&
+        work.biomes.includes(biome) &&
+        item.piecesBuilt < work.pieces.length
+      );
+    });
+    const activeWork = activeWorkState
+      ? CONTINENTAL_WORK_BY_ID.get(activeWorkState.id)
+      : undefined;
+    if (activeWorkState && activeWork) {
+      const piece = activeWork.pieces[activeWorkState.piecesBuilt];
+      const piecesBuilt = activeWorkState.piecesBuilt + 1;
+      const complete = piecesBuilt >= activeWork.pieces.length;
+      continentalWorks = continentalWorks.map((item) =>
+        item.id === activeWorkState.id
+          ? {
+              ...item,
+              piecesBuilt,
+              ...(complete ? { completedAt: completedAt.toISOString() } : {}),
+            }
+          : item,
+      );
+      placedExpansionPieces.push(piece);
+      if (complete) {
+        completedExpansionIds.push(activeWork.id);
+        expansionChronicleEntries.push({
+          id: `works-complete-${activeWork.id}-${expansionEntrySuffix}`,
+          at: completedAt.toISOString(),
+          biome,
+          kind: 'works',
+          title: `${activeWork.name} opened`,
+          detail: safeText(
+            `${piece} completed the route. ${activeWork.reward.label} is now recorded as a finished atlas connection.`,
+          ),
+        });
+      }
+    }
+  }
+
+  const localExpeditionState = getTownExpeditionState(state, biome);
+  const localExpedition = localExpeditionState
+    ? EXPEDITION_BY_ID.get(localExpeditionState.id)
+    : undefined;
+  if (
+    localExpeditionState &&
+    localExpedition &&
+    localExpeditionState.stepsCompleted < localExpedition.steps.length
+  ) {
+    const step = localExpedition.steps[localExpeditionState.stepsCompleted];
+    const stepsCompleted = localExpeditionState.stepsCompleted + 1;
+    const complete = stepsCompleted >= localExpedition.steps.length;
+    expeditions = expeditions.map((item) =>
+      item.id === localExpeditionState.id
+        ? {
+            ...item,
+            stepsCompleted,
+            ...(complete ? { completedAt: completedAt.toISOString() } : {}),
+          }
+        : item,
+    );
+    placedExpansionPieces.push(`Map fragment: ${step.title}`);
+    if (complete) {
+      completedExpansionIds.push(localExpedition.id);
+      expansionChronicleEntries.push({
+        id: `expedition-complete-${localExpedition.id}-${expansionEntrySuffix}`,
+        at: completedAt.toISOString(),
+        biome,
+        kind: 'expedition',
+        title: `${localExpedition.name} mapped`,
+        detail: safeText(
+          `${step.detail} ${localExpedition.reward.label} is now recorded permanently in the district atlas.`,
+        ),
+      });
+    }
+  }
+
+  commissions = commissions.map((commissionState) => {
+    const commission = COMMISSION_BY_ID.get(commissionState.id);
+    if (!commission || commission.biome !== biome || commissionState.claimed)
+      return commissionState;
+    const blueprintFinished = blueprints.some((item) => {
+      const definition = BLUEPRINT_BY_ID.get(item.id);
+      return (
+        definition?.biome === biome &&
+        item.piecesBuilt >= definition.pieces.length
+      );
+    });
+    const progress =
+      commission.kind === 'sessions'
+        ? commissionState.progress + 1
+        : commission.kind === 'minutes'
+          ? commissionState.progress + minutes
+          : blueprintFinished
+            ? 1
+            : commissionState.progress;
+    return {
+      ...commissionState,
+      progress: clampInteger(progress, 0, commission.target),
+    };
+  });
 
   let bonds = [...state.bonds];
   const unlockedResidents = definition.residents.filter(
@@ -2210,9 +3158,14 @@ export function advanceLivingTownAfterSession(
   const residentNote = resident ? `${resident.name} helped with the work.` : '';
   const eventNote =
     event.biome === biome ? ` ${event.title} added a festival bonus.` : '';
-  const detail = completedNames.length
-    ? `${completedNames.join(' and ')} opened in ${definition.name}. ${residentNote}${eventNote}`
-    : `${project ? `${project.name} is now ${Math.round((settlement.progress / project.workRequired) * 100)}% complete.` : `${definition.name} is fully established.`} ${residentNote}${eventNote}`;
+  const expansionNote = placedExpansionPieces.length
+    ? ` Pip placed ${placedExpansionPieces.join(' and ')}.`
+    : '';
+  const detail =
+    (completedNames.length
+      ? `${completedNames.join(' and ')} opened in ${definition.name}. ${residentNote}${eventNote}`
+      : `${project ? `${project.name} is now ${Math.round((settlement.progress / project.workRequired) * 100)}% complete.` : `${definition.name} is fully established.`} ${residentNote}${eventNote}`) +
+    expansionNote;
   const chronicleEntry: TownChronicleEntry = {
     id: sessionId
       ? `session-${sessionId}`
@@ -2235,7 +3188,24 @@ export function advanceLivingTownAfterSession(
     bonds,
     quests,
     ecology: ecologyStates,
-    chronicle: appendChronicle(state.chronicle, chronicleEntry),
+    blueprints,
+    continentalWorks,
+    commissions,
+    hotspots: state.hotspots,
+    expeditions,
+    unlocks: deriveExpansionUnlocks(
+      blueprints,
+      continentalWorks,
+      commissions,
+      expeditions,
+    ),
+    chronicle: appendChronicle(
+      expansionChronicleEntries.reduce(
+        (entries, entry) => appendChronicle(entries, entry),
+        state.chronicle,
+      ),
+      chronicleEntry,
+    ),
     recentSessionIds: sessionId
       ? [
           ...state.recentSessionIds.filter((id) => id !== sessionId),
@@ -2243,14 +3213,19 @@ export function advanceLivingTownAfterSession(
         ].slice(-RECENT_SESSION_CAP)
       : state.recentSessionIds,
   };
-  const summary = completedNames.length
+  const baseSummary = completedNames.length
     ? `${definition.name} completed ${completedNames.join(' and ')}; earned ${rewards.map((reward) => `${reward.amount} ${TOWN_RESOURCES.find((item) => item.id === reward.resource)?.label ?? reward.resource}`).join(', ')}.`
     : `${definition.name} advanced ${project?.name ?? 'its finished town'}; ${residentNote || 'the town kept growing.'}`;
+  const summary = placedExpansionPieces.length
+    ? `${baseSummary} Pip placed ${placedExpansionPieces.join(' and ')}.`
+    : baseSummary;
   return {
     state: nextState,
     summary,
     rewards,
     completedProjectIds,
+    completedExpansionIds,
+    placedExpansionPieces,
     advancedQuestIds,
     residentId: resident?.id ?? null,
     chronicleEntry,

@@ -15,6 +15,9 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Compass,
+  Construction,
+  Footprints,
   Gift,
   Hammer,
   Heart,
@@ -22,6 +25,7 @@ import {
   Leaf,
   LockKeyhole,
   MessageCircle,
+  MapPinned,
   Pin,
   PinOff,
   ScrollText,
@@ -29,6 +33,7 @@ import {
   Sprout,
   Trees,
   Trophy,
+  UnlockKeyhole,
   Users,
   X,
   type LucideIcon,
@@ -48,14 +53,26 @@ import { Switch } from '@/components/ui/switch';
 import {
   ALL_TOWN_QUESTS,
   ALL_TOWN_RESIDENTS,
+  CONTINENTAL_WORKS,
   getCurrentTownEvent,
+  getContinentalWorkState,
+  getTownBlueprintState,
+  getTownCommissionState,
   getResidentBondState,
+  getTownExpeditionState,
+  getTownHotspotState,
   getTownEcologyState,
   getTownQuestState,
   getTownSettlementState,
+  getTownUnlocks,
   LIVING_TOWNS,
+  TOWN_BLUEPRINTS,
+  TOWN_COMMISSIONS,
+  TOWN_EXPEDITIONS,
+  TOWN_HOTSPOTS,
   TOWN_RESOURCES,
   type LivingTownState,
+  type ResourceReward,
 } from '@/components/living-town';
 import { BIOME_BY_ID, type BiomeId } from '@/components/world-config';
 
@@ -73,6 +90,12 @@ export type LivingTownPanelProps = {
   onClaimQuest: (questId: string) => void;
   onTalkToResident: (residentId: string) => void;
   onUpgradeProject?: (biome: BiomeId) => void;
+  onChooseBlueprint?: (blueprintId: string) => void;
+  onStartContinentalWork?: (workId: string) => void;
+  onAcceptCommission?: (commissionId: string) => void;
+  onClaimCommission?: (commissionId: string) => void;
+  onVisitHotspot?: (hotspotId: string) => void;
+  onStartExpedition?: (expeditionId: string) => void;
   nearbyResidentId?: string | null;
 };
 
@@ -227,7 +250,7 @@ function ResourceShelf({
       {TOWN_RESOURCES.map((resource) => (
         <div
           key={resource.id}
-          className="flex min-w-0 items-start gap-2.5 rounded-xl border border-border bg-card px-3 py-2.5 shadow-sm"
+          className="flex min-w-0 items-start gap-2.5 rounded-md border border-border bg-card px-3 py-2.5 shadow-sm"
         >
           <span
             className="grid size-9 shrink-0 place-items-center rounded-lg text-base"
@@ -251,6 +274,49 @@ function ResourceShelf({
       ))}
     </div>
   );
+}
+
+function ResourceCost({
+  cost,
+  resources,
+  reward = false,
+}: {
+  cost: readonly ResourceReward[];
+  resources: LivingTownState['resources'];
+  reward?: boolean;
+}) {
+  return (
+    <div
+      className="flex flex-wrap gap-1.5"
+      aria-label={reward ? 'Material reward' : 'Material cost'}
+    >
+      {cost.map((item) => {
+        const definition = TOWN_RESOURCES.find(
+          (resource) => resource.id === item.resource,
+        );
+        const enough = reward || resources[item.resource] >= item.amount;
+        return (
+          <span
+            key={item.resource}
+            className={`rounded-md border px-2 py-1 text-[11px] font-semibold tabular-nums ${
+              enough
+                ? 'border-border bg-background text-foreground'
+                : 'border-[#c58c83] bg-[#fff2ee] text-[#8a4037]'
+            }`}
+          >
+            {definition?.icon} {item.amount} {definition?.label}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function canPay(
+  resources: LivingTownState['resources'],
+  cost: readonly ResourceReward[],
+) {
+  return cost.every((item) => resources[item.resource] >= item.amount);
 }
 
 function formatChronicleTime(at: string) {
@@ -297,6 +363,12 @@ export function LivingTownPanel({
   onClaimQuest,
   onTalkToResident,
   onUpgradeProject,
+  onChooseBlueprint,
+  onStartContinentalWork,
+  onAcceptCommission,
+  onClaimCommission,
+  onVisitHotspot,
+  onStartExpedition,
   nearbyResidentId = null,
 }: LivingTownPanelProps) {
   const instanceId = useId().replace(/:/g, '');
@@ -373,6 +445,40 @@ export function LivingTownPanel({
     return !questState.claimed && questState.progress >= quest.target;
   }).length;
   const harmony = clampPercent(ecology.harmony);
+  const blueprintOptions = TOWN_BLUEPRINTS[selectedBiome];
+  const blueprintState = getTownBlueprintState(state, selectedBiome);
+  const selectedBlueprint = blueprintState
+    ? blueprintOptions.find((item) => item.id === blueprintState.id)
+    : undefined;
+  const localContinentalWorks = CONTINENTAL_WORKS.filter((work) =>
+    work.biomes.includes(selectedBiome),
+  );
+  const completedBlueprintCount = state.blueprints.filter((item) => {
+    const definition = Object.values(TOWN_BLUEPRINTS)
+      .flat()
+      .find((candidate) => candidate.id === item.id);
+    return definition && item.piecesBuilt >= definition.pieces.length;
+  }).length;
+  const activeContinentalWorkId = state.continentalWorks.find((item) => {
+    const definition = CONTINENTAL_WORKS.find(
+      (candidate) => candidate.id === item.id,
+    );
+    return definition && item.piecesBuilt < definition.pieces.length;
+  })?.id;
+  const localCommission = TOWN_COMMISSIONS.find(
+    (commission) => commission.biome === selectedBiome,
+  );
+  const localCommissionState = localCommission
+    ? getTownCommissionState(state, localCommission.id)
+    : undefined;
+  const localExpedition = TOWN_EXPEDITIONS.find(
+    (expedition) => expedition.biome === selectedBiome,
+  );
+  const localExpeditionState = getTownExpeditionState(state, selectedBiome);
+  const localHotspots = TOWN_HOTSPOTS.filter(
+    (hotspot) => hotspot.biome === selectedBiome,
+  );
+  const townUnlocks = getTownUnlocks(state);
 
   const renderOverview = () => (
     <div className="space-y-6">
@@ -417,11 +523,11 @@ export function LivingTownPanel({
           return (
             <article
               key={item.label}
-              className="min-w-0 rounded-2xl border border-border bg-card p-4 shadow-sm"
+              className="min-w-0 rounded-lg border border-border bg-card p-4 shadow-sm"
             >
               <div className="flex min-w-0 items-start justify-between gap-3">
                 <span
-                  className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-primary"
+                  className="grid size-10 shrink-0 place-items-center rounded-md bg-muted text-primary"
                   aria-hidden="true"
                 >
                   <Icon className="size-4" />
@@ -440,10 +546,10 @@ export function LivingTownPanel({
       </div>
 
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(280px,.9fr)]">
-        <article className="min-w-0 overflow-hidden rounded-2xl border border-[#9dad91] bg-[#eaf1e4] p-5 shadow-sm sm:p-6">
+        <article className="min-w-0 overflow-hidden rounded-lg border border-[#9dad91] bg-[#eaf1e4] p-5 shadow-sm sm:p-6">
           <div className="flex min-w-0 items-start gap-3">
             <span
-              className="grid size-11 shrink-0 place-items-center rounded-2xl bg-white text-[#59704f] shadow-sm"
+              className="grid size-11 shrink-0 place-items-center rounded-md bg-white text-[#59704f] shadow-sm"
               aria-hidden="true"
             >
               <Hammer className="size-5" />
@@ -501,12 +607,12 @@ export function LivingTownPanel({
           </div>
         </article>
 
-        <article className="min-w-0 overflow-hidden rounded-2xl border border-[#8578a8] bg-[#2d2942] p-5 text-white shadow-lg sm:p-6">
+        <article className="min-w-0 overflow-hidden rounded-lg border border-[#8578a8] bg-[#2d2942] p-5 text-white shadow-lg sm:p-6">
           {event ? (
             <>
               <div className="flex min-w-0 items-start gap-3">
                 <span
-                  className="grid size-11 shrink-0 place-items-center rounded-2xl border border-white/15 bg-white/10 text-xl"
+                  className="grid size-11 shrink-0 place-items-center rounded-md border border-white/15 bg-white/10 text-xl"
                   aria-hidden="true"
                 >
                   {event.icon}
@@ -574,12 +680,108 @@ export function LivingTownPanel({
             type="button"
             variant="ghost"
             onClick={() => onTabChange('build')}
-            className="min-h-11 rounded-xl px-3 text-xs"
+            className="min-h-11 rounded-md px-3 text-xs"
           >
             Use in build yard
           </Button>
         </div>
         <ResourceShelf resources={state.resources} compact />
+      </div>
+
+      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(260px,.85fr)]">
+        <section className="min-w-0 rounded-lg border border-border bg-card p-5 shadow-sm">
+          <div className="flex items-start gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-md bg-muted text-primary">
+              <UnlockKeyhole className="size-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h4 className="text-sm font-semibold">Places you can use</h4>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                These are lightweight interior and landmark interactions. The
+                first visit is recorded permanently.
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            {localHotspots.map((hotspot) => {
+              const unlocked = settlement.stage >= hotspot.unlockStage;
+              const hotspotState = getTownHotspotState(state, hotspot.id);
+              return (
+                <article
+                  key={hotspot.id}
+                  className="min-w-0 rounded-md border border-border bg-muted/35 p-3"
+                >
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <span className="text-lg" aria-hidden="true">
+                      {hotspot.icon}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h5 className="text-pretty text-xs font-semibold">
+                        {hotspot.name}
+                      </h5>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {hotspot.location}
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!unlocked || !onVisitHotspot}
+                    onClick={() => onVisitHotspot?.(hotspot.id)}
+                    className={`${TOUCH_BUTTON} mt-3 w-full px-3 text-xs`}
+                  >
+                    {unlocked
+                      ? hotspot.action
+                      : `Chapter ${hotspot.unlockStage}`}
+                    {hotspotState ? ` · ${hotspotState.visits}×` : ''}
+                  </Button>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="min-w-0 rounded-lg border border-[#b5a477] bg-[#fbf5df] p-5 text-[#413a27] shadow-sm">
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#74643c]">
+            World ledger
+          </p>
+          <h4 className="mt-1 text-lg font-semibold">
+            {townUnlocks.length} earned unlock
+            {townUnlocks.length === 1 ? '' : 's'}
+          </h4>
+          <p className="mt-1 text-xs leading-5 text-[#70674f]">
+            Neighborhood plans, expedition discoveries, resident tools, outfits,
+            and route charters stay recorded here across sessions.
+          </p>
+          <div className="mt-4 grid min-h-12 grid-cols-2 gap-2 sm:grid-cols-4">
+            {townUnlocks.length ? (
+              townUnlocks.slice(-8).map((unlock) => (
+                <details
+                  key={unlock.id}
+                  className="group min-w-0 rounded-md border border-[#d3c392] bg-white"
+                >
+                  <summary className="flex min-h-11 cursor-pointer touch-manipulation list-none items-center gap-2 px-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-[#74643c]/35 [&::-webkit-details-marker]:hidden">
+                    <span className="shrink-0 text-base" aria-hidden="true">
+                      {unlock.icon}
+                    </span>
+                    <span className="min-w-0 truncate text-[10px] font-semibold">
+                      {unlock.label}
+                    </span>
+                  </summary>
+                  <p className="border-t border-[#e3d8b7] px-2 py-2 text-[10px] leading-4 text-[#70674f]">
+                    {unlock.detail}
+                  </p>
+                </details>
+              ))
+            ) : (
+              <p className="col-span-2 self-center text-[11px] text-[#81765a] sm:col-span-4">
+                Finish a neighborhood, expedition, commission, or route to place
+                the first keepsake here.
+              </p>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   );
@@ -594,11 +796,11 @@ export function LivingTownPanel({
 
       <ResourceShelf resources={state.resources} compact />
 
-      <article className="min-w-0 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
+      <article className="min-w-0 rounded-lg border border-border bg-card p-4 shadow-sm sm:p-6">
         <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 items-start gap-3">
             <span
-              className="grid size-12 shrink-0 place-items-center rounded-2xl bg-muted text-primary"
+              className="grid size-12 shrink-0 place-items-center rounded-md bg-muted text-primary"
               aria-hidden="true"
             >
               <Building2 className="size-5" />
@@ -640,7 +842,7 @@ export function LivingTownPanel({
           />
         </div>
         {currentStage.unlocks.length ? (
-          <div className="mt-5 rounded-xl bg-muted/55 p-4">
+          <div className="mt-5 rounded-md bg-muted/55 p-4">
             <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
               This chapter adds
             </p>
@@ -671,13 +873,286 @@ export function LivingTownPanel({
             {followingStage ? ` and reveal ${followingStage.name}` : ''}
           </Button>
         ) : (
-          <p className="mt-5 rounded-xl border border-dashed border-border px-4 py-3 text-xs leading-5 text-muted-foreground">
+          <p className="mt-5 rounded-md border border-dashed border-border px-4 py-3 text-xs leading-5 text-muted-foreground">
             {!townComplete
               ? 'Finish focus sessions in this biome. Pip will deliver and place each new part as work accumulates.'
               : `${town.name} has reached its final authored chapter. Future sessions still grow ecology, bonds, and the chronicle.`}
           </p>
         )}
       </article>
+
+      <section className="min-w-0 rounded-lg border border-[#9b8d6e] bg-[#f7f1df] p-4 shadow-sm sm:p-6">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-md bg-[#ded1ae] text-[#51482f]">
+            <Construction className="size-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#786b49]">
+              Neighborhood blueprint
+            </p>
+            <h4 className="mt-1 text-lg font-semibold text-[#373224]">
+              {selectedBlueprint
+                ? selectedBlueprint.name
+                : 'Choose how this district grows'}
+            </h4>
+            <p className="mt-1 max-w-3xl text-xs leading-5 text-[#6d654f]">
+              {selectedBlueprint
+                ? 'Each completed focus session here places exactly one named component. Your choice and every finished piece are saved.'
+                : 'Three authored branches change the district’s identity. Materials are deducted when you commit, and the choice is permanent.'}
+            </p>
+          </div>
+        </div>
+
+        {selectedBlueprint && blueprintState ? (
+          <div className="mt-5">
+            <ProgressMeter
+              label={`${selectedBlueprint.pieces.length}-piece build`}
+              value={
+                (blueprintState.piecesBuilt / selectedBlueprint.pieces.length) *
+                100
+              }
+              color={biome.accent}
+              valueText={`${blueprintState.piecesBuilt}/${selectedBlueprint.pieces.length}`}
+            />
+            <ol
+              className="mt-4 grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-4"
+              aria-label={`${selectedBlueprint.name} construction pieces`}
+            >
+              {selectedBlueprint.pieces.map((piece, index) => {
+                const complete = index < blueprintState.piecesBuilt;
+                const next = index === blueprintState.piecesBuilt;
+                return (
+                  <li
+                    key={piece}
+                    className={`min-w-0 rounded-lg border p-3 ${
+                      complete
+                        ? 'border-[#a9b99a] bg-[#edf3e7] text-[#3f5437]'
+                        : next
+                          ? 'border-[#9b8d6e] bg-white text-[#403824] shadow-sm'
+                          : 'border-[#d7ccb1] bg-[#f4eddb]/70 text-[#817863]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.1em]">
+                      {complete ? (
+                        <Check className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <span className="tabular-nums">
+                          {String(index + 1).padStart(2, '0')}
+                        </span>
+                      )}
+                      {complete
+                        ? 'Placed'
+                        : next
+                          ? 'Pip builds next'
+                          : 'Queued'}
+                    </span>
+                    <span className="mt-1 block text-xs font-semibold leading-4">
+                      {piece}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="mt-4 flex min-w-0 items-center gap-3 rounded-md border border-[#d3c392] bg-white/75 p-3">
+              <span className="text-xl" aria-hidden="true">
+                {selectedBlueprint.reward.icon}
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#403824]">
+                  {blueprintState.piecesBuilt >= selectedBlueprint.pieces.length
+                    ? 'Blueprint reward recorded'
+                    : 'Final reward'}{' '}
+                  · {selectedBlueprint.reward.label}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-4 text-[#746c57]">
+                  {selectedBlueprint.reward.detail}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-5 grid min-w-0 gap-3 lg:grid-cols-3">
+            {blueprintOptions.map((option) => {
+              const affordable = canPay(state.resources, option.cost);
+              const unlocked = settlement.stage >= 1;
+              return (
+                <article
+                  key={option.id}
+                  className="flex min-w-0 flex-col rounded-md border border-[#d3c392] bg-white/80 p-4"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="text-2xl" aria-hidden="true">
+                      {option.icon}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#786b49]">
+                        {option.approach}
+                      </p>
+                      <h5 className="mt-0.5 text-sm font-semibold text-[#373224]">
+                        {option.name}
+                      </h5>
+                    </div>
+                  </div>
+                  <p className="mt-3 text-xs leading-5 text-[#6d654f]">
+                    {option.detail}
+                  </p>
+                  <details className="mt-3 rounded-lg border border-[#ded3b8] bg-[#f8f3e6] px-3 py-2 text-xs text-[#5d543e]">
+                    <summary className="min-h-11 cursor-pointer touch-manipulation rounded-sm py-3 font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/40">
+                      Preview all {option.pieces.length} pieces
+                    </summary>
+                    <ol className="mt-2 space-y-1 pl-4 text-[11px] leading-4">
+                      {option.pieces.map((piece, index) => (
+                        <li key={piece}>
+                          {index + 1}. {piece}
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                  <div className="mt-4">
+                    <ResourceCost
+                      cost={option.cost}
+                      resources={state.resources}
+                    />
+                  </div>
+                  <p className="mt-3 text-[11px] font-semibold text-[#615638]">
+                    {option.reward.icon} Unlocks {option.reward.label}
+                  </p>
+                  <Button
+                    type="button"
+                    disabled={!unlocked || !affordable || !onChooseBlueprint}
+                    onClick={() => onChooseBlueprint?.(option.id)}
+                    className={`${TOUCH_BUTTON} mt-4 w-full px-3 text-xs`}
+                  >
+                    {!unlocked
+                      ? 'Raise chapter 1 first'
+                      : affordable
+                        ? `Choose ${option.name}`
+                        : 'Gather materials'}
+                  </Button>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="min-w-0 rounded-lg border border-border bg-card p-4 shadow-sm sm:p-6">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-md bg-muted text-primary">
+            <MapPinned className="size-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-primary">
+              Continental Works
+            </p>
+            <h4 className="mt-1 text-lg font-semibold">
+              Connect two finished districts
+            </h4>
+            <p className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">
+              Five major routes unlock in sequence. After a route is chartered,
+              focus in either endpoint to advance its next named part.
+            </p>
+          </div>
+        </div>
+        <div className="mt-5 grid gap-3 lg:grid-cols-2">
+          {localContinentalWorks.map((work) => {
+            const workState = getContinentalWorkState(state, work.id);
+            const complete = Boolean(
+              workState && workState.piecesBuilt >= work.pieces.length,
+            );
+            const prerequisiteReady = work.prerequisiteId
+              ? (() => {
+                  const prerequisite = CONTINENTAL_WORKS.find(
+                    (item) => item.id === work.prerequisiteId,
+                  );
+                  const prerequisiteState = getContinentalWorkState(
+                    state,
+                    work.prerequisiteId,
+                  );
+                  return Boolean(
+                    prerequisite &&
+                    prerequisiteState &&
+                    prerequisiteState.piecesBuilt >= prerequisite.pieces.length,
+                  );
+                })()
+              : true;
+            const ready =
+              completedBlueprintCount >= work.requiresCompletedBlueprints &&
+              prerequisiteReady &&
+              (!activeContinentalWorkId ||
+                activeContinentalWorkId === work.id) &&
+              canPay(state.resources, work.cost);
+            const nextPiece = workState
+              ? work.pieces[workState.piecesBuilt]
+              : work.pieces[0];
+            return (
+              <article
+                key={work.id}
+                className={`min-w-0 rounded-md border p-4 ${
+                  complete
+                    ? 'border-[#a8b99f] bg-[#eef4e9]'
+                    : workState
+                      ? 'border-primary bg-primary/5'
+                      : 'border-border bg-muted/30'
+                }`}
+              >
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="text-xl" aria-hidden="true">
+                    {work.icon}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h5 className="text-sm font-semibold">{work.name}</h5>
+                    <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+                      {work.biomes
+                        .map(
+                          (id) =>
+                            `${BIOME_BY_ID[id].icon} ${BIOME_BY_ID[id].name}`,
+                        )
+                        .join(' ↔ ')}
+                    </p>
+                  </div>
+                </div>
+                <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                  {work.detail}
+                </p>
+                {workState ? (
+                  <div className="mt-4">
+                    <ProgressMeter
+                      label={complete ? 'Route complete' : `Next: ${nextPiece}`}
+                      value={(workState.piecesBuilt / work.pieces.length) * 100}
+                      color={biome.accent}
+                      valueText={`${workState.piecesBuilt}/${work.pieces.length}`}
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="mt-4">
+                      <ResourceCost
+                        cost={work.cost}
+                        resources={state.resources}
+                      />
+                    </div>
+                    <p className="mt-2 text-[11px] text-muted-foreground">
+                      Requires {work.requiresCompletedBlueprints} completed
+                      neighborhood
+                      {work.requiresCompletedBlueprints === 1 ? '' : 's'}.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={!ready || !onStartContinentalWork}
+                      onClick={() => onStartContinentalWork?.(work.id)}
+                      className={`${TOUCH_BUTTON} mt-3 w-full px-3 text-xs`}
+                    >
+                      {ready ? 'Charter this route' : 'Route locked'}
+                    </Button>
+                  </>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
 
       <ol className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {town.stages.map((stage, index) => {
@@ -687,7 +1162,7 @@ export function LivingTownPanel({
           return (
             <li
               key={stage.id}
-              className={`min-w-0 rounded-2xl border p-4 ${
+              className={`min-w-0 rounded-lg border p-4 ${
                 active
                   ? 'border-primary bg-primary/6 shadow-sm'
                   : complete
@@ -697,7 +1172,7 @@ export function LivingTownPanel({
             >
               <div className="flex min-w-0 items-start justify-between gap-3">
                 <span
-                  className={`grid size-9 shrink-0 place-items-center rounded-xl ${
+                  className={`grid size-9 shrink-0 place-items-center rounded-md ${
                     complete
                       ? 'bg-[#607c56] text-white'
                       : active
@@ -748,7 +1223,7 @@ export function LivingTownPanel({
           action={
             <label
               htmlFor={finishedId}
-              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-border bg-card px-3 text-[11px] font-semibold text-muted-foreground"
+              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-card px-3 text-[11px] font-semibold text-muted-foreground"
             >
               Show claimed
               <Switch
@@ -761,7 +1236,7 @@ export function LivingTownPanel({
           }
         />
 
-        <article className="min-w-0 rounded-2xl border border-[#9dad91] bg-[#eef4e9] p-4 sm:p-5">
+        <article className="min-w-0 rounded-lg border border-[#9dad91] bg-[#eef4e9] p-4 sm:p-5">
           <label
             htmlFor={`town-task-${instanceId}`}
             className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#5f7456]"
@@ -779,11 +1254,11 @@ export function LivingTownPanel({
               disabled={focusTaskDisabled}
               aria-describedby={taskStatusId}
               placeholder="Example: Draft the history essay introduction…"
-              className="min-h-11 flex-1 rounded-xl border-[#a8b99f] bg-white px-3"
+              className="min-h-11 flex-1 rounded-md border-[#a8b99f] bg-white px-3"
             />
             <div
               id={taskStatusId}
-              className="flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-white/70 px-4 text-[11px] font-semibold text-[#64745f] sm:justify-start"
+              className="flex min-h-11 shrink-0 items-center justify-center rounded-md bg-white/70 px-4 text-[11px] font-semibold text-[#64745f] sm:justify-start"
               aria-live="polite"
             >
               {focusTaskDisabled
@@ -814,7 +1289,7 @@ export function LivingTownPanel({
               return (
                 <article
                   key={quest.id}
-                  className={`min-w-0 rounded-2xl border p-4 shadow-sm sm:p-5 ${
+                  className={`min-w-0 rounded-lg border p-4 shadow-sm sm:p-5 ${
                     questState.claimed
                       ? 'border-[#a8b99f] bg-[#eef4e9]'
                       : questState.pinned
@@ -825,7 +1300,7 @@ export function LivingTownPanel({
                   <div className="flex min-w-0 items-start justify-between gap-3">
                     <div className="flex min-w-0 items-start gap-3">
                       <span
-                        className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-base"
+                        className="grid size-10 shrink-0 place-items-center rounded-md bg-muted text-base"
                         aria-hidden="true"
                       >
                         {questBiome.icon}
@@ -924,7 +1399,7 @@ export function LivingTownPanel({
             })}
           </div>
         ) : (
-          <div className="grid min-h-48 place-items-center rounded-2xl border border-dashed border-border bg-muted/30 p-6 text-center">
+          <div className="grid min-h-48 place-items-center rounded-lg border border-dashed border-border bg-muted/30 p-6 text-center">
             <div>
               <CheckCircle2
                 className="mx-auto size-7 text-primary"
@@ -949,6 +1424,102 @@ export function LivingTownPanel({
         title={`The People of ${town.name}`}
         description="Residents move into specific homes, keep local routines, remember your help, and reveal new conversations as your bond grows."
       />
+
+      {localCommission ? (
+        <article className="min-w-0 rounded-lg border border-[#8f80ad] bg-[#f2edfb] p-4 shadow-sm sm:p-5">
+          <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="grid size-11 shrink-0 place-items-center rounded-md bg-white text-[#66558f] shadow-sm">
+                <ClipboardList className="size-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#66558f]">
+                  Resident commission
+                </p>
+                <h4 className="mt-1 text-base font-semibold text-[#342d45]">
+                  {localCommission.title}
+                </h4>
+                <p className="mt-1 max-w-2xl text-xs leading-5 text-[#6c627d]">
+                  {localCommission.detail}
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-md border border-[#cfc4e4] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#655780]">
+              {ALL_TOWN_RESIDENTS.find(
+                (resident) => resident.id === localCommission.residentId,
+              )?.name ?? 'Town resident'}
+            </span>
+          </div>
+
+          {localCommissionState ? (
+            <div className="mt-4">
+              <ProgressMeter
+                label={
+                  localCommissionState.claimed
+                    ? 'Commission complete'
+                    : localCommission.kind === 'minutes'
+                      ? 'Focused minutes'
+                      : localCommission.kind === 'blueprint'
+                        ? 'Neighborhood completed'
+                        : 'Matching sessions'
+                }
+                value={
+                  (localCommissionState.progress / localCommission.target) * 100
+                }
+                color="#76629f"
+                valueText={`${localCommissionState.progress}/${localCommission.target}`}
+              />
+            </div>
+          ) : null}
+
+          <div className="mt-4 flex min-w-0 flex-col gap-3 border-t border-[#d7cee8] pt-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#786a92]">
+                Real reward
+              </p>
+              <p className="mt-1 text-xs font-semibold text-[#423752]">
+                {localCommission.unlock.icon} {localCommission.unlock.label}
+              </p>
+              <div className="mt-2">
+                <ResourceCost
+                  cost={localCommission.reward}
+                  resources={state.resources}
+                  reward
+                />
+              </div>
+            </div>
+            {!localCommissionState ? (
+              <Button
+                type="button"
+                disabled={!onAcceptCommission}
+                onClick={() => onAcceptCommission?.(localCommission.id)}
+                className={`${TOUCH_BUTTON} w-full px-4 sm:w-auto`}
+              >
+                Accept commission
+              </Button>
+            ) : localCommissionState.claimed ? (
+              <span className="flex min-h-11 items-center gap-2 rounded-md bg-[#ded5ee] px-4 text-xs font-semibold text-[#574770]">
+                <CheckCircle2 className="size-4" aria-hidden="true" /> Collected
+              </span>
+            ) : (
+              <Button
+                type="button"
+                disabled={
+                  localCommissionState.progress < localCommission.target ||
+                  !onClaimCommission
+                }
+                onClick={() => onClaimCommission?.(localCommission.id)}
+                className={`${TOUCH_BUTTON} w-full px-4 sm:w-auto`}
+              >
+                <Gift data-icon="inline-start" aria-hidden="true" />
+                {localCommissionState.progress >= localCommission.target
+                  ? 'Collect reward'
+                  : 'Still in progress'}
+              </Button>
+            )}
+          </div>
+        </article>
+      ) : null}
 
       <div className="grid min-w-0 gap-3 lg:grid-cols-2">
         {townResidents.map((resident) => {
@@ -979,7 +1550,7 @@ export function LivingTownPanel({
           return (
             <article
               key={resident.id}
-              className={`min-w-0 rounded-2xl border p-4 shadow-sm sm:p-5 ${
+              className={`min-w-0 rounded-lg border p-4 shadow-sm sm:p-5 ${
                 resident.id === nearbyResidentId
                   ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
                   : unlocked
@@ -989,7 +1560,7 @@ export function LivingTownPanel({
             >
               <div className="flex min-w-0 items-start gap-3">
                 <span
-                  className={`grid size-12 shrink-0 place-items-center rounded-2xl text-xl ${
+                  className={`grid size-12 shrink-0 place-items-center rounded-md text-xl ${
                     unlocked
                       ? 'bg-muted'
                       : 'bg-background text-muted-foreground'
@@ -1038,7 +1609,7 @@ export function LivingTownPanel({
               {unlocked ? (
                 <>
                   <div className="mt-4 grid min-w-0 gap-2 sm:grid-cols-2">
-                    <div className="min-w-0 rounded-xl bg-muted/55 p-3">
+                    <div className="min-w-0 rounded-md bg-muted/55 p-3">
                       <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
                         <Home className="size-3.5" aria-hidden="true" /> Home
                       </p>
@@ -1046,7 +1617,7 @@ export function LivingTownPanel({
                         {resident.home}
                       </p>
                     </div>
-                    <div className="min-w-0 rounded-xl bg-muted/55 p-3">
+                    <div className="min-w-0 rounded-md bg-muted/55 p-3">
                       <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
                         <NeedIcon className="size-3.5" aria-hidden="true" />{' '}
                         Today’s need
@@ -1120,6 +1691,123 @@ export function LivingTownPanel({
           description="Ecology changes gradually alongside construction. A thriving town should feel inhabited without erasing the landscape that made it special."
         />
 
+        {localExpedition ? (
+          <article className="min-w-0 rounded-lg border border-[#78948e] bg-[#e8f2ef] p-4 shadow-sm sm:p-5">
+            <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <span
+                  className="grid size-11 shrink-0 place-items-center rounded-md bg-white text-xl shadow-sm"
+                  aria-hidden="true"
+                >
+                  {localExpedition.icon}
+                </span>
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#4c6c65]">
+                    <Compass className="size-3.5" aria-hidden="true" />
+                    Expedition trail
+                  </p>
+                  <h4 className="mt-1 text-lg font-semibold text-[#2f433f]">
+                    {localExpedition.name}
+                  </h4>
+                  <p className="mt-1 max-w-2xl text-xs leading-5 text-[#5e756f]">
+                    {localExpedition.detail}
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#526c66]">
+                {localExpeditionState?.stepsCompleted ?? 0}/
+                {localExpedition.steps.length} map fragments
+              </span>
+            </div>
+
+            {localExpeditionState ? (
+              <ol className="mt-4 grid min-w-0 gap-2 sm:grid-cols-3">
+                {localExpedition.steps.map((step, index) => {
+                  const complete = index < localExpeditionState.stepsCompleted;
+                  const next = index === localExpeditionState.stepsCompleted;
+                  return (
+                    <li
+                      key={step.title}
+                      className={`min-w-0 rounded-md border p-3 ${
+                        complete
+                          ? 'border-[#9ab2aa] bg-white text-[#344d47]'
+                          : next
+                            ? 'border-[#67877f] bg-[#f7fffc] text-[#344d47]'
+                            : 'border-[#b9cbc5] bg-[#e1ece8] text-[#758680]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.1em]">
+                        {complete ? (
+                          <Check className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <Footprints className="size-3.5" aria-hidden="true" />
+                        )}
+                        {complete
+                          ? 'Found'
+                          : next
+                            ? 'Next session'
+                            : 'Unmapped'}
+                      </span>
+                      <span className="mt-1 block text-xs font-semibold">
+                        {step.title}
+                      </span>
+                      <span className="mt-1 block text-[11px] leading-4 opacity-80">
+                        {complete
+                          ? step.detail
+                          : 'Complete the earlier fragment first.'}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <div className="mt-4 flex min-w-0 flex-col gap-3 rounded-md border border-[#a9beb8] bg-white/75 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#344d47]">
+                    Pack {localExpedition.supplyCost} Provisions
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#697e78]">
+                    Then each focus session in this biome reveals exactly one
+                    map fragment.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  disabled={
+                    settlement.stage < localExpedition.unlockStage ||
+                    state.resources.provisions < localExpedition.supplyCost ||
+                    !onStartExpedition
+                  }
+                  onClick={() => onStartExpedition?.(localExpedition.id)}
+                  className={`${TOUCH_BUTTON} w-full px-4 sm:w-auto`}
+                >
+                  <Compass data-icon="inline-start" aria-hidden="true" />
+                  {settlement.stage < localExpedition.unlockStage
+                    ? `Unlocks at chapter ${localExpedition.unlockStage}`
+                    : state.resources.provisions < localExpedition.supplyCost
+                      ? 'Gather provisions'
+                      : 'Begin expedition'}
+                </Button>
+              </div>
+            )}
+
+            <div className="mt-4 flex items-center gap-3 border-t border-[#b8cbc5] pt-4">
+              <span className="text-xl" aria-hidden="true">
+                {localExpedition.reward.icon}
+              </span>
+              <p className="text-xs text-[#506b64]">
+                <span className="font-semibold">
+                  {localExpeditionState?.completedAt
+                    ? 'Landmark added to the atlas'
+                    : 'Trail reward'}
+                  : {localExpedition.reward.label}
+                </span>{' '}
+                — {localExpedition.reward.detail}
+              </p>
+            </div>
+          </article>
+        ) : null}
+
         <div className="grid min-w-0 gap-3 lg:grid-cols-3">
           {ecologyRows.map((row) => {
             const Icon = row.icon;
@@ -1127,11 +1815,11 @@ export function LivingTownPanel({
             return (
               <article
                 key={row.label}
-                className="min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm"
+                className="min-w-0 rounded-lg border border-border bg-card p-5 shadow-sm"
               >
                 <div className="flex min-w-0 items-center justify-between gap-3">
                   <span
-                    className="grid size-11 shrink-0 place-items-center rounded-2xl bg-muted"
+                    className="grid size-11 shrink-0 place-items-center rounded-md bg-muted"
                     style={{ color: row.color }}
                     aria-hidden="true"
                   >
@@ -1157,7 +1845,7 @@ export function LivingTownPanel({
           })}
         </div>
 
-        <article className="min-w-0 overflow-hidden rounded-2xl border border-[#9dad91] bg-[#eef4e9] p-5 sm:p-6">
+        <article className="min-w-0 overflow-hidden rounded-lg border border-[#9dad91] bg-[#eef4e9] p-5 sm:p-6">
           <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-center">
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-[#4d6544]">
@@ -1183,7 +1871,7 @@ export function LivingTownPanel({
               {ecologyRows.map((row) => (
                 <div
                   key={row.label}
-                  className="min-w-0 rounded-xl bg-white/75 p-3 text-center"
+                  className="min-w-0 rounded-md bg-white/75 p-3 text-center"
                 >
                   <span className="block text-lg font-semibold tabular-nums text-[#344332]">
                     {clampPercent(row.value)}
@@ -1223,12 +1911,12 @@ export function LivingTownPanel({
                   className="relative flex min-w-0 gap-3 sm:gap-4"
                 >
                   <span
-                    className="relative z-10 grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-background text-base shadow-sm sm:size-12 sm:rounded-2xl"
+                    className="relative z-10 grid size-10 shrink-0 place-items-center rounded-md border border-border bg-background text-base shadow-sm sm:size-12"
                     aria-hidden="true"
                   >
                     {entryBiome.icon}
                   </span>
-                  <article className="min-w-0 flex-1 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5">
+                  <article className="min-w-0 flex-1 rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
                     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-primary">
@@ -1254,7 +1942,7 @@ export function LivingTownPanel({
             })}
           </ol>
         ) : (
-          <div className="grid min-h-64 place-items-center rounded-2xl border border-dashed border-border bg-muted/30 p-6 text-center">
+          <div className="grid min-h-64 place-items-center rounded-lg border border-dashed border-border bg-muted/30 p-6 text-center">
             <div>
               <ScrollText
                 className="mx-auto size-8 text-primary"
@@ -1287,11 +1975,11 @@ export function LivingTownPanel({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="h-[min(96dvh,920px)] max-h-[96dvh] min-w-0 max-w-[1180px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden overscroll-contain rounded-[14px] p-0 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] sm:max-w-[1180px]"
+        className="h-[min(96dvh,920px)] max-h-[96dvh] min-w-0 max-w-[1180px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden overscroll-contain rounded-[10px] p-0 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] sm:max-w-[1180px]"
       >
         <DialogHeader className="relative min-w-0 overflow-hidden border-b border-white/10 bg-[#263b31] px-5 py-5 pr-16 text-[#f8f4e8] sm:px-6 sm:py-6 sm:pr-20">
           <div
-            className="pointer-events-none absolute -right-10 -top-16 size-48 rounded-full border border-white/8 bg-white/4"
+            className="pointer-events-none absolute -right-10 -top-16 size-48 rotate-12 rounded-lg border border-white/8 bg-white/4"
             aria-hidden="true"
           />
           <p className="relative text-[11px] font-bold uppercase tracking-[0.2em] text-[#bfd1ad]">
@@ -1310,7 +1998,7 @@ export function LivingTownPanel({
                 type="button"
                 variant="ghost"
                 size="icon-lg"
-                className="absolute right-3 top-3 size-11 rounded-xl text-white hover:bg-white/12 hover:text-white sm:right-5 sm:top-5"
+                className="absolute right-3 top-3 size-11 rounded-md text-white hover:bg-white/12 hover:text-white sm:right-5 sm:top-5"
                 aria-label="Close Living Town"
                 title="Close Living Town"
               />
@@ -1346,7 +2034,7 @@ export function LivingTownPanel({
                   onClick={() => onTabChange(tab.id)}
                   onKeyDown={(event) => moveTabFocus(event, index)}
                   tabIndex={selected ? 0 : -1}
-                  className={`${NATIVE_CONTROL} flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold ${
+                  className={`${NATIVE_CONTROL} flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11px] font-semibold ${
                     selected
                       ? 'border-primary bg-primary text-primary-foreground shadow-sm'
                       : 'border-transparent text-muted-foreground hover:border-border hover:bg-card hover:text-foreground'
