@@ -40,8 +40,6 @@ import {
   Star,
   Timer,
   Trophy,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -57,6 +55,7 @@ import { Input } from '@/components/ui/input';
 import { AtlasMap } from '@/components/atlas-map';
 import { FirstRunGuide } from '@/components/first-run-guide';
 import type { PipActivity } from '@/components/infinite-world';
+import { PeacefulAudioControl } from '@/components/peaceful-audio-control';
 import {
   advanceGuestProgressAfterSession,
   createDefaultGuestProgressState,
@@ -1079,6 +1078,8 @@ const BIOME_COMPLETION_SESSIONS = 12;
 
 const GUEST_PROGRESS_STORAGE_KEY = 'moss-minutes-guest-progress-v1';
 const LEGACY_GUEST_BIOMES_STORAGE_KEY = 'moss-minutes-biome-atlas-v1';
+const AUDIO_EFFECTS_STORAGE_KEY = 'moss-minutes-audio-effects-v1';
+const PIP_FOLLOWS_BUILDS_STORAGE_KEY = 'moss-minutes-pip-follows-builds-v1';
 
 function guestDashboard(state: GuestProgressState): DashboardData {
   return {
@@ -1283,6 +1284,9 @@ export default function FocusApp({
   const [completionDismissed, setCompletionDismissed] = useState(false);
   const [tourMode, setTourMode] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
+  const [pipFollowsBuilds, setPipFollowsBuilds] = useState(true);
+  const [localPreferencesHydrated, setLocalPreferencesHydrated] =
+    useState(false);
   const [focusTask, setFocusTask] = useState('');
   const [foundSecrets, setFoundSecrets] = useState<string[]>([]);
   const [secretToast, setSecretToast] = useState<
@@ -1531,6 +1535,42 @@ export default function FocusApp({
     window.addEventListener('storage', syncSavedQuality);
     return () => window.removeEventListener('storage', syncSavedQuality);
   }, []);
+
+  useEffect(() => {
+    const readSavedPreferences = window.setTimeout(() => {
+      try {
+        const effectsPreference = window.localStorage.getItem(
+          AUDIO_EFFECTS_STORAGE_KEY,
+        );
+        const pipPreference = window.localStorage.getItem(
+          PIP_FOLLOWS_BUILDS_STORAGE_KEY,
+        );
+        if (effectsPreference === 'off') setSoundOn(false);
+        if (pipPreference === 'off') setPipFollowsBuilds(false);
+      } catch {
+        // Defaults remain usable when browser storage is unavailable.
+      } finally {
+        setLocalPreferencesHydrated(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(readSavedPreferences);
+  }, []);
+
+  useEffect(() => {
+    if (!localPreferencesHydrated) return;
+    try {
+      window.localStorage.setItem(
+        AUDIO_EFFECTS_STORAGE_KEY,
+        soundOn ? 'on' : 'off',
+      );
+      window.localStorage.setItem(
+        PIP_FOLLOWS_BUILDS_STORAGE_KEY,
+        pipFollowsBuilds ? 'on' : 'off',
+      );
+    } catch {
+      // Preferences still work for this visit when storage is unavailable.
+    }
+  }, [localPreferencesHydrated, pipFollowsBuilds, soundOn]);
 
   const chooseWorldQuality = useCallback((mode: WorldQualityMode) => {
     setWorldQualityMode(mode);
@@ -3312,25 +3352,10 @@ export default function FocusApp({
               (progressDashboard?.profile.totalSessions ?? 0) > 0
             }
           />
-          <button
-            type="button"
-            onClick={() => setSoundOn((value) => !value)}
-            className="grid size-11 place-items-center rounded-lg border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            aria-label={
-              soundOn
-                ? 'Turn completion sounds off'
-                : 'Turn completion sounds on'
-            }
-            title={
-              soundOn ? 'Mute completion sounds' : 'Turn on completion sounds'
-            }
-          >
-            {soundOn ? (
-              <Volume2 className="size-4" aria-hidden="true" />
-            ) : (
-              <VolumeX className="size-4" aria-hidden="true" />
-            )}
-          </button>
+          <PeacefulAudioControl
+            chimesOn={soundOn}
+            onChimesChange={setSoundOn}
+          />
           {initialUser && (
             <form action={signOutPath} method="post" target="_top">
               <button
@@ -3727,6 +3752,11 @@ export default function FocusApp({
               <RotateCcw aria-hidden="true" />
             </Button>
           </div>
+          <p className="mt-2 text-[10px] font-medium leading-4 text-muted-foreground">
+            {pipFollowsBuilds
+              ? 'Start the timer and Pip walks to each worksite, then places details while the landscape grows.'
+              : 'Pip is parked. The timer still grows the landscape; turn Follow builds on in the world to watch him work.'}
+          </p>
           <div className="mt-3">
             <button
               type="button"
@@ -4003,7 +4033,9 @@ export default function FocusApp({
               onPlayerLocationChange={recordPlayerLocation}
               onNearbyResidentChange={setNearbyResidentId}
               onPipActivityChange={setPipActivity}
+              onPipFollowBuildsChange={setPipFollowsBuilds}
               onTransitComplete={completeTransit}
+              pipFollowsBuilds={pipFollowsBuilds}
               progress={worldBuildProgress}
               progressByBiome={progressByBiome}
               qualityMode={worldQualityMode}
@@ -4271,7 +4303,7 @@ export default function FocusApp({
                         className="size-3 shrink-0"
                         aria-hidden="true"
                       />
-                      Right-drag to look · Wheel/pinch to zoom
+                      Drag to orbit · Wheel/pinch to zoom
                     </p>
                   </div>
                 </div>
@@ -4510,17 +4542,21 @@ export default function FocusApp({
                   <Hammer className="size-3 shrink-0" aria-hidden="true" />
                   <span className="truncate">
                     {running
-                      ? pipActivity === 'building'
-                        ? `Pip · ${currentJob.label}`
-                        : `Pip is heading to work · ${currentJob.label}`
+                      ? !pipFollowsBuilds
+                        ? 'Pip is parked · the world is still growing'
+                        : pipActivity === 'building'
+                          ? `Pip · ${currentJob.label}`
+                          : `Pip is heading to work · ${currentJob.label}`
                       : 'Chapter progress'}
                   </span>
                 </span>
                 <span className="shrink-0 tabular-nums text-white/88">
                   {running
-                    ? pipActivity === 'building'
-                      ? `placing piece ${currentMicroPiece}/8`
-                      : 'next site'
+                    ? !pipFollowsBuilds
+                      ? 'follow off'
+                      : pipActivity === 'building'
+                        ? `detail pass ${currentMicroPiece}/8`
+                        : 'next site'
                     : `${builtCount}/${jobs.length} actions`}
                 </span>
               </div>

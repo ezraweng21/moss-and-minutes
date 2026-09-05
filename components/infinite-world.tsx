@@ -40,7 +40,12 @@ import {
   type WorldChunkFocus,
 } from './world-streaming';
 
-export type PipActivity = 'building' | 'idle' | 'traveling' | 'walking-to-site';
+export type PipActivity =
+  | 'building'
+  | 'exploring'
+  | 'idle'
+  | 'traveling'
+  | 'walking-to-site';
 
 type InfiniteWorldProps = {
   activeTransit: TransitId | null;
@@ -56,6 +61,7 @@ type InfiniteWorldProps = {
   onWildlifeSighting: (id: string) => void;
   onNearbyResidentChange?: (residentId: string | null) => void;
   onPipActivityChange?: (activity: PipActivity) => void;
+  onPipFollowBuildsChange: (enabled: boolean) => void;
   onPlayerLocationChange?: (payload: {
     biome: BiomeId;
     location: string;
@@ -63,6 +69,7 @@ type InfiniteWorldProps = {
     z: number;
   }) => void;
   photoMode: boolean;
+  pipFollowsBuilds: boolean;
   progress: number;
   progressByBiome: Record<BiomeId, number>;
   qualityMode: WorldQualityMode;
@@ -443,10 +450,12 @@ export function InfiniteWorld({
   onSecret,
   onNearbyResidentChange,
   onPipActivityChange,
+  onPipFollowBuildsChange,
   onPlayerLocationChange,
   onTransitComplete,
   onWildlifeSighting,
   photoMode,
+  pipFollowsBuilds,
   progress,
   progressByBiome,
   qualityMode,
@@ -466,6 +475,7 @@ export function InfiniteWorld({
   const progressByBiomeRef = useRef(progressByBiome);
   const replayProgressRef = useRef(replayProgress);
   const runningRef = useRef(running);
+  const pipFollowsBuildsRef = useRef(pipFollowsBuilds);
   const townStagesRef = useRef(townStages);
   const completedRef = useRef(completed);
   const onSecretRef = useRef(onSecret);
@@ -513,6 +523,9 @@ export function InfiniteWorld({
   useEffect(() => {
     runningRef.current = running;
   }, [running]);
+  useEffect(() => {
+    pipFollowsBuildsRef.current = pipFollowsBuilds;
+  }, [pipFollowsBuilds]);
   useEffect(() => {
     townStagesRef.current = townStages;
   }, [townStages]);
@@ -1111,9 +1124,10 @@ export function InfiniteWorld({
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.domElement.setAttribute('role', 'img');
+    renderer.domElement.tabIndex = 0;
     renderer.domElement.setAttribute(
       'aria-label',
-      `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Use W A S D or arrow keys to walk Pip. In third person, hold the right or left mouse button and drag to orbit, then use the wheel to zoom. On touch screens, drag to orbit and pinch to zoom. In first person, click the world to capture the mouse, right-drag as a fallback, and press Escape to release it.`,
+      `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Click the world, then use W A S D or arrow keys to walk Pip. In third person, drag with either mouse button to orbit, then use the wheel to zoom. On touch screens, drag to orbit and pinch to zoom. In first person, click the world to capture the mouse, drag as a fallback, and press Escape to release it.`,
     );
     renderer.domElement.style.touchAction = 'none';
     mount.insertBefore(renderer.domElement, mount.firstChild);
@@ -1130,17 +1144,14 @@ export function InfiniteWorld({
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !reduceMotion;
-    controls.dampingFactor = 0.075;
+    controls.dampingFactor = 0.09;
     controls.enablePan = false;
-    controls.rotateSpeed = 0.82;
+    controls.rotateSpeed = 0.72;
     controls.zoomSpeed = 1.15;
     controls.cursorStyle = 'grab';
     controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
     controls.mouseButtons.MIDDLE = THREE.MOUSE.DOLLY;
-    // Right-drag is handled below so it stays an orbit gesture even while
-    // Shift is held to run. OrbitControls otherwise converts modified rotate
-    // gestures into disabled panning.
-    controls.mouseButtons.RIGHT = null;
+    controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
     controls.touches.ONE = THREE.TOUCH.ROTATE;
     controls.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
     controls.minDistance = config.camera === 'explore' ? 6 : 10;
@@ -1162,6 +1173,34 @@ export function InfiniteWorld({
       performanceProfile.targetFps,
     );
     renderer.domElement.dataset.renderDpr = renderDpr.toFixed(2);
+    renderer.domElement.style.cursor = 'grab';
+    const publishCameraState = () => {
+      renderer.domElement.dataset.cameraAzimuth = controls
+        .getAzimuthalAngle()
+        .toFixed(4);
+      renderer.domElement.dataset.cameraPolar = controls
+        .getPolarAngle()
+        .toFixed(4);
+      renderer.domElement.dataset.cameraDistance = controls
+        .getDistance()
+        .toFixed(2);
+      renderer.domElement.dataset.cameraRevision = String(
+        Number(renderer.domElement.dataset.cameraRevision ?? '0') + 1,
+      );
+    };
+    const onOrbitStart = () => {
+      if (viewModeRef.current !== 'third') return;
+      renderer.domElement.style.cursor = 'grabbing';
+      renderer.domElement.dataset.cameraGesture = 'orbit';
+    };
+    const onOrbitEnd = () => {
+      if (viewModeRef.current !== 'third') return;
+      renderer.domElement.style.cursor = controls.cursorStyle;
+      renderer.domElement.dataset.cameraGesture = 'idle';
+      publishCameraState();
+    };
+    controls.addEventListener('start', onOrbitStart);
+    controls.addEventListener('end', onOrbitEnd);
 
     const hemisphere = new THREE.HemisphereLight(
       light.hemi,
@@ -7314,9 +7353,13 @@ export function InfiniteWorld({
       const modalOpen = Boolean(
         document.querySelector('[data-slot="dialog-content"]'),
       );
+      const sceneHasKeyboardFocus =
+        document.activeElement === renderer.domElement ||
+        document.pointerLockElement === renderer.domElement;
       if (event.key === 'Shift') {
         if (!value) shiftRunning = false;
         else if (
+          sceneHasKeyboardFocus &&
           !event.defaultPrevented &&
           !isTyping &&
           !hasInteractiveFocus &&
@@ -7327,6 +7370,7 @@ export function InfiniteWorld({
       }
       if (
         event.defaultPrevented ||
+        !sceneHasKeyboardFocus ||
         isTyping ||
         hasInteractiveFocus ||
         modalOpen
@@ -7402,11 +7446,6 @@ export function InfiniteWorld({
     let firstYaw = 0;
     let firstPitch = -0.08;
     let lookPointer: [number, number] | null = null;
-    let rightOrbitPointer: {
-      id: number;
-      x: number;
-      y: number;
-    } | null = null;
     let pointerLockUnavailable = false;
     const supportsPointerLock =
       typeof renderer.domElement.requestPointerLock === 'function';
@@ -7459,19 +7498,9 @@ export function InfiniteWorld({
     }
     function onPointerDown(event: PointerEvent) {
       if (!event.isPrimary) return;
+      renderer.domElement.focus({ preventScroll: true });
       if (viewModeRef.current !== 'first') {
         if (event.button === 0) pointerDown = [event.clientX, event.clientY];
-        if (event.button === 2) {
-          event.preventDefault();
-          rightOrbitPointer = {
-            id: event.pointerId,
-            x: event.clientX,
-            y: event.clientY,
-          };
-          renderer.domElement.setPointerCapture(event.pointerId);
-          renderer.domElement.style.cursor = 'grabbing';
-          renderer.domElement.dataset.cameraGesture = 'orbit';
-        }
         if (event.button === 0 || event.button === 2) setHoveredSecret(null);
         return;
       }
@@ -7506,23 +7535,6 @@ export function InfiniteWorld({
       renderer.domElement.setPointerCapture(event.pointerId);
     }
     function onPointerUp(event: PointerEvent) {
-      if (event.button === 2 && rightOrbitPointer?.id === event.pointerId) {
-        rightOrbitPointer = null;
-        renderer.domElement.style.cursor = controls.cursorStyle;
-        renderer.domElement.dataset.cameraGesture = 'idle';
-        renderer.domElement.dataset.cameraAzimuth = controls
-          .getAzimuthalAngle()
-          .toFixed(4);
-        renderer.domElement.dataset.cameraPolar = controls
-          .getPolarAngle()
-          .toFixed(4);
-        renderer.domElement.dataset.cameraDistance = controls
-          .getDistance()
-          .toFixed(2);
-        renderer.domElement.dataset.cameraRevision = String(
-          Number(renderer.domElement.dataset.cameraRevision ?? '0') + 1,
-        );
-      }
       if (
         viewModeRef.current !== 'first' &&
         event.button === 0 &&
@@ -7543,36 +7555,11 @@ export function InfiniteWorld({
     function onPointerCancel(event: PointerEvent) {
       pointerDown = null;
       lookPointer = null;
-      if (rightOrbitPointer?.id === event.pointerId) {
-        rightOrbitPointer = null;
-        renderer.domElement.style.cursor = controls.cursorStyle;
-        renderer.domElement.dataset.cameraGesture = 'idle';
-      }
       if (renderer.domElement.hasPointerCapture(event.pointerId))
         renderer.domElement.releasePointerCapture(event.pointerId);
     }
     function onPointerMove(event: PointerEvent) {
       if (document.pointerLockElement === renderer.domElement) return;
-      if (
-        viewModeRef.current === 'third' &&
-        rightOrbitPointer?.id === event.pointerId &&
-        (event.buttons & 2) === 2
-      ) {
-        const height = Math.max(1, renderer.domElement.clientHeight);
-        const movementX = event.clientX - rightOrbitPointer.x;
-        const movementY = event.clientY - rightOrbitPointer.y;
-        controls.rotateLeft(
-          (Math.PI * 2 * movementX * controls.rotateSpeed) / height,
-        );
-        controls.rotateUp(
-          (Math.PI * 2 * movementY * controls.rotateSpeed) / height,
-        );
-        controls.update();
-        rightOrbitPointer.x = event.clientX;
-        rightOrbitPointer.y = event.clientY;
-        renderer.domElement.style.cursor = 'grabbing';
-        return;
-      }
       if (viewModeRef.current === 'first' && event.buttons && lookPointer) {
         updateFirstPersonLook(
           (event.clientX - lookPointer[0]) * 1.85,
@@ -7623,7 +7610,6 @@ export function InfiniteWorld({
       onWindowBlur();
       pointerDown = null;
       lookPointer = null;
-      rightOrbitPointer = null;
       renderer.domElement.style.cursor = controls.cursorStyle;
       renderer.domElement.dataset.cameraGesture = 'idle';
       if (document.pointerLockElement === renderer.domElement)
@@ -7742,6 +7728,25 @@ export function InfiniteWorld({
     const cameraRight = new THREE.Vector3();
     const cameraDelta = new THREE.Vector3();
     const lastPipPosition = pip.root.position.clone();
+    const onCenterCamera = () => {
+      if (viewModeRef.current !== 'third') return;
+      const closeView = config.camera === 'explore';
+      camera.position.set(
+        pip.root.position.x + (closeView ? 12 : 18),
+        pip.root.position.y + (closeView ? 8 : 12),
+        pip.root.position.z + (closeView ? 15 : 23),
+      );
+      controls.target.set(
+        pip.root.position.x,
+        pip.root.position.y + 1.05,
+        pip.root.position.z,
+      );
+      controls.update();
+      lastPipPosition.copy(pip.root.position);
+      renderer.domElement.dataset.cameraGesture = 'centered';
+      publishCameraState();
+    };
+    mount.addEventListener('moss-minutes:center-camera', onCenterCamera);
     const workEffectPosition = new THREE.Vector3();
     const workToolPosition = new THREE.Vector3();
     let houseFloor: 0 | 1 = 0;
@@ -8536,7 +8541,13 @@ export function InfiniteWorld({
         if (inputs.down) desired.sub(cameraForward);
         if (inputs.right) desired.add(cameraRight);
         if (inputs.left) desired.sub(cameraRight);
-      } else if (runningRef.current && now > manualUntil) {
+      } else if (
+        runningRef.current &&
+        pipFollowsBuildsRef.current &&
+        viewModeRef.current === 'third' &&
+        !reduceMotion &&
+        now > manualUntil
+      ) {
         automaticBuildTarget = nextBuildTarget(buildProgress, now);
         if (automaticBuildTarget) {
           desired
@@ -8724,12 +8735,12 @@ export function InfiniteWorld({
       );
       const pipActivity = transitMoving
         ? 'traveling'
-        : isWorking
-          ? 'building'
-          : runningRef.current && automaticBuildTarget
-            ? 'walking-to-site'
-            : runningRef.current
-              ? 'building'
+        : hasManualInput
+          ? 'exploring'
+          : isWorking
+            ? 'building'
+            : runningRef.current && automaticBuildTarget
+              ? 'walking-to-site'
               : 'idle';
       if (worldElement.dataset.pipActivity !== pipActivity) {
         worldElement.dataset.pipActivity = pipActivity;
@@ -9167,8 +9178,11 @@ export function InfiniteWorld({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
       dpadCleanups.forEach((cleanup) => cleanup());
+      mount.removeEventListener('moss-minutes:center-camera', onCenterCamera);
       if (lastNearbyResidentId !== null)
         onNearbyResidentChangeRef.current?.(null);
+      controls.removeEventListener('start', onOrbitStart);
+      controls.removeEventListener('end', onOrbitEnd);
       controls.dispose();
       scene.traverse((object) => {
         if (
@@ -9209,7 +9223,7 @@ export function InfiniteWorld({
             aria-label={
               viewMode === 'third'
                 ? 'Enter first-person view. Click the world to look around.'
-                : 'Return to third-person view. Right-drag to orbit.'
+                : 'Return to third-person view. Drag to orbit.'
             }
             aria-keyshortcuts="F"
           >
@@ -9260,6 +9274,47 @@ export function InfiniteWorld({
                   : `◐ ${dayPhaseLabel} · paused`}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => onPipFollowBuildsChange(!pipFollowsBuilds)}
+            aria-pressed={pipFollowsBuilds}
+            aria-label={
+              pipFollowsBuilds
+                ? 'Park Pip. The timer will keep growing the world.'
+                : 'Let Pip follow active build sites while the timer runs.'
+            }
+            className={`absolute right-3 top-[170px] z-30 min-h-11 rounded-lg border px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[174px] ${
+              pipFollowsBuilds
+                ? 'border-[#f5d370]/55 bg-[#36583f]/92 hover:bg-[#3f6849]'
+                : 'border-white/35 bg-[#263426]/78 hover:bg-[#263426]/92'
+            }`}
+            title={pipFollowsBuilds ? 'Park Pip' : 'Follow Build Sites'}
+          >
+            <span className="sm:hidden">
+              {pipFollowsBuilds ? 'Pip · follow' : 'Pip · parked'}
+            </span>
+            <span className="hidden sm:inline">
+              {pipFollowsBuilds
+                ? 'Pip follows builds · on'
+                : 'Pip parked · off'}
+            </span>
+          </button>
+          {viewMode === 'third' && (
+            <button
+              type="button"
+              onClick={() =>
+                mountRef.current?.dispatchEvent(
+                  new Event('moss-minutes:center-camera'),
+                )
+              }
+              className="absolute right-3 top-[218px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[222px]"
+              aria-label="Center the third-person camera on Pip"
+              title="Center Camera on Pip"
+            >
+              <span className="sm:hidden">◎ Center</span>
+              <span className="hidden sm:inline">◎ Center on Pip</span>
+            </button>
+          )}
           {viewMode === 'first' && (
             <span
               className="pointer-events-none absolute left-1/2 top-1/2 z-20 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 shadow-[0_0_0_1px_rgba(29,42,29,0.35)]"
@@ -9269,7 +9324,7 @@ export function InfiniteWorld({
           {viewMode === 'first' && (
             <output
               aria-live="polite"
-              className="pointer-events-none absolute right-3 top-[172px] z-30 rounded-md border border-white/30 bg-[#263426]/68 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-white/85 shadow-lg backdrop-blur-md sm:right-5 sm:top-[176px] sm:text-[11px]"
+              className="pointer-events-none absolute right-3 top-[220px] z-30 rounded-md border border-white/30 bg-[#263426]/68 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-white/85 shadow-lg backdrop-blur-md sm:right-5 sm:top-[224px] sm:text-[11px]"
             >
               {mouseCaptured
                 ? 'Mouse look on · Esc releases cursor'

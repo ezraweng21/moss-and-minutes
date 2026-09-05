@@ -51,9 +51,9 @@ const GUIDE_STEPS: GuideStep[] = [
     description:
       'The avatar walks to an active worksite, carries materials, and animates each placement while the timer advances the current construction chapter.',
     details: [
-      'The picture-in-picture work view follows Pip’s current action.',
+      'Start the timer with Follow builds on and Pip walks to each active site.',
+      'Park Pip at any time; the timer and landscape construction keep advancing.',
       'Trees are planted individually; walls, steps, shingles, and props arrive as micro-pieces.',
-      'Finished sessions add lasting resources, stories, and town progress.',
     ],
   },
   {
@@ -64,7 +64,8 @@ const GUIDE_STEPS: GuideStep[] = [
       'Walk between ten distinct districts, inspect landmarks, visit town interiors, and use the atlas when you want a wider view.',
     details: [
       'WASD moves; Shift runs; M opens the continent map.',
-      'Right-drag or touch-drag orbits the camera; the wheel or pinch zooms.',
+      'Drag with either mouse button—or touch-drag—to orbit; wheel or pinch zooms.',
+      'Center on Pip restores a useful camera angle whenever you get lost.',
       'First person uses the mouse to look after you enter exploration mode.',
     ],
   },
