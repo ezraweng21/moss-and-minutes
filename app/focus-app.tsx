@@ -1494,6 +1494,13 @@ export default function FocusApp({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    if (!card.open) {
+      try {
+        card.showModal();
+      } catch {
+        card.setAttribute('open', '');
+      }
+    }
     const focusCard = window.requestAnimationFrame(() => {
       const firstAction = card.querySelector<HTMLElement>(
         'button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
@@ -1529,6 +1536,7 @@ export default function FocusApp({
     return () => {
       window.cancelAnimationFrame(focusCard);
       card.removeEventListener('keydown', trapFocus);
+      if (card.open) card.close();
       if (previousFocus?.isConnected)
         previousFocus.focus({ preventScroll: true });
     };
@@ -4626,133 +4634,127 @@ export default function FocusApp({
           )}
 
           {completed && !completionDismissed && !photoMode && (
-            <>
-              <div
-                className="absolute inset-0 z-[39] bg-[#1f2d20]/18 backdrop-blur-[1px]"
-                aria-hidden="true"
-              />
-              <dialog
-                ref={completionCardRef}
-                open
-                aria-modal="true"
-                tabIndex={-1}
-                data-completion-dialog
-                className="completion-card focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370]"
-                aria-label="Session completion"
-                aria-live="polite"
-              >
-                <span className="completion-sunburst" aria-hidden="true" />
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6d7969]">
-                  {tourMode ? 'Preview complete' : 'Session complete'}
-                </p>
-                <h2 className="mt-2 text-balance text-3xl font-semibold tracking-[-0.055em] text-[#30412f] sm:text-5xl">
-                  {tourMode
-                    ? `${activeBiome.name} revealed.`
-                    : biomeComplete
-                      ? `${activeBiome.name} is complete.`
-                      : `${activeBiome.name} grew.`}
-                </h2>
-                <p className="mx-auto mt-3 max-w-[42ch] text-sm leading-6 text-[#5b6958]">
-                  {tourMode
-                    ? 'That was the quick tour. Choose a real focus session when you are ready to earn XP and add it to your year.'
-                    : sessionSaveInFlight
-                      ? 'Pip finished the build and is saving this chapter to your account now.'
-                      : pendingSignedSession
-                        ? 'The build is safe in this tab, but the chapter still needs to sync. Keep this tab open and use Retry save.'
-                        : completionAwaitingWorld
-                          ? 'The finished chapter is safe in this tab. Reconnect so your account world can load; Moss & Minutes will then save it automatically.'
-                          : 'You made space to focus, and Pip made somewhere lovely. This session is now part of your year in the valley.'}
-                </p>
-                {!tourMode && lastAward && (
-                  <div className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-[#f1d77f]/35 px-4 py-2 text-xs font-bold text-[#5d4a1f]">
-                    <Star className="size-3.5 fill-current" /> +{lastAward.xp}{' '}
-                    XP · {lastAward.label}
-                  </div>
-                )}
-                {!tourMode && lastTownResult && !lastTownResult.duplicate && (
-                  <div className="mx-auto mt-3 max-w-[620px] rounded-lg border border-[#b9c9aa] bg-white/58 px-4 py-3 text-left">
-                    <p className="text-xs font-semibold leading-5 text-[#42513f]">
-                      {lastTownResult.summary}
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {lastTownResult.rewards.map((reward) => {
-                        const resource = TOWN_RESOURCES.find(
-                          (item) => item.id === reward.resource,
-                        );
-                        return (
-                          <span
-                            key={reward.resource}
-                            className="rounded-full bg-[#263f39]/8 px-2.5 py-1 text-[10px] font-bold text-[#4a5a46] tabular-nums"
-                          >
-                            <span aria-hidden="true">{resource?.icon}</span> +
-                            {reward.amount} {resource?.label ?? reward.resource}
-                          </span>
-                        );
-                      })}
-                      {lastTownResult.advancedQuestIds.length > 0 && (
-                        <span className="rounded-full bg-[#f1d77f]/42 px-2.5 py-1 text-[10px] font-bold text-[#67521f]">
-                          {lastTownResult.advancedQuestIds.length} quest
-                          {lastTownResult.advancedQuestIds.length === 1
-                            ? ''
-                            : 's'}{' '}
-                          advanced
+            <dialog
+              ref={completionCardRef}
+              aria-modal="true"
+              tabIndex={-1}
+              data-completion-dialog
+              onCancel={(event) => event.preventDefault()}
+              className="completion-card focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370]"
+              aria-label="Session completion"
+              aria-live="polite"
+            >
+              <span className="completion-sunburst" aria-hidden="true" />
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6d7969]">
+                {tourMode ? 'Preview complete' : 'Session complete'}
+              </p>
+              <h2 className="mt-2 text-balance text-3xl font-semibold tracking-[-0.055em] text-[#30412f] sm:text-5xl">
+                {tourMode
+                  ? `${activeBiome.name} revealed.`
+                  : biomeComplete
+                    ? `${activeBiome.name} is complete.`
+                    : `${activeBiome.name} grew.`}
+              </h2>
+              <p className="mx-auto mt-3 max-w-[42ch] text-sm leading-6 text-[#5b6958]">
+                {tourMode
+                  ? 'That was the quick tour. Choose a real focus session when you are ready to earn XP and add it to your year.'
+                  : sessionSaveInFlight
+                    ? 'Pip finished the build and is saving this chapter to your account now.'
+                    : pendingSignedSession
+                      ? 'The build is safe in this tab, but the chapter still needs to sync. Keep this tab open and use Retry save.'
+                      : completionAwaitingWorld
+                        ? 'The finished chapter is safe in this tab. Reconnect so your account world can load; Moss & Minutes will then save it automatically.'
+                        : 'You made space to focus, and Pip made somewhere lovely. This session is now part of your year in the valley.'}
+              </p>
+              {!tourMode && lastAward && (
+                <div className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-[#f1d77f]/35 px-4 py-2 text-xs font-bold text-[#5d4a1f]">
+                  <Star className="size-3.5 fill-current" /> +{lastAward.xp} XP
+                  · {lastAward.label}
+                </div>
+              )}
+              {!tourMode && lastTownResult && !lastTownResult.duplicate && (
+                <div className="mx-auto mt-3 max-w-[620px] rounded-lg border border-[#b9c9aa] bg-white/58 px-4 py-3 text-left">
+                  <p className="text-xs font-semibold leading-5 text-[#42513f]">
+                    {lastTownResult.summary}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {lastTownResult.rewards.map((reward) => {
+                      const resource = TOWN_RESOURCES.find(
+                        (item) => item.id === reward.resource,
+                      );
+                      return (
+                        <span
+                          key={reward.resource}
+                          className="rounded-full bg-[#263f39]/8 px-2.5 py-1 text-[10px] font-bold text-[#4a5a46] tabular-nums"
+                        >
+                          <span aria-hidden="true">{resource?.icon}</span> +
+                          {reward.amount} {resource?.label ?? reward.resource}
                         </span>
-                      )}
-                    </div>
+                      );
+                    })}
+                    {lastTownResult.advancedQuestIds.length > 0 && (
+                      <span className="rounded-full bg-[#f1d77f]/42 px-2.5 py-1 text-[10px] font-bold text-[#67521f]">
+                        {lastTownResult.advancedQuestIds.length} quest
+                        {lastTownResult.advancedQuestIds.length === 1
+                          ? ''
+                          : 's'}{' '}
+                        advanced
+                      </span>
+                    )}
                   </div>
-                )}
-                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                </div>
+              )}
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                <Button
+                  onClick={() => setCompletionDismissed(true)}
+                  disabled={
+                    sessionSaveInFlight || Boolean(pendingSignedSession)
+                  }
+                  variant="outline"
+                  className="min-h-11 rounded-xl px-5"
+                >
+                  <MapIcon data-icon="inline-start" />{' '}
+                  {worldBuildProgress >= 0.999
+                    ? 'Explore the finished district'
+                    : 'Explore today’s additions'}
+                </Button>
+                {!tourMode && (
                   <Button
-                    onClick={() => setCompletionDismissed(true)}
+                    onClick={() => {
+                      setCompletionDismissed(true);
+                      openLivingTown('chronicle');
+                    }}
                     disabled={
                       sessionSaveInFlight || Boolean(pendingSignedSession)
                     }
                     variant="outline"
                     className="min-h-11 rounded-xl px-5"
                   >
-                    <MapIcon data-icon="inline-start" />{' '}
-                    {worldBuildProgress >= 0.999
-                      ? 'Explore the finished district'
-                      : 'Explore today’s additions'}
+                    <Building2 data-icon="inline-start" aria-hidden="true" />{' '}
+                    Open Town Chronicle
                   </Button>
-                  {!tourMode && (
-                    <Button
-                      onClick={() => {
-                        setCompletionDismissed(true);
-                        openLivingTown('chronicle');
-                      }}
-                      disabled={
-                        sessionSaveInFlight || Boolean(pendingSignedSession)
-                      }
-                      variant="outline"
-                      className="min-h-11 rounded-xl px-5"
-                    >
-                      <Building2 data-icon="inline-start" aria-hidden="true" />{' '}
-                      Open Town Chronicle
-                    </Button>
-                  )}
-                  <Button
-                    onClick={() => {
-                      if (pendingSignedSession) void retryPendingSession();
-                      else beginFreshSession();
-                    }}
-                    disabled={sessionSaveInFlight || completionAwaitingWorld}
-                    className="min-h-11 rounded-xl px-5"
-                  >
-                    <Sprout data-icon="inline-start" />{' '}
-                    {sessionSaveInFlight
-                      ? 'Saving chapter…'
-                      : pendingSignedSession
-                        ? 'Retry save'
-                        : completionAwaitingWorld
-                          ? 'Waiting for account world…'
-                          : biomeComplete
-                            ? 'Focus here again'
-                            : 'Grow next chapter'}
-                  </Button>
-                </div>
-              </dialog>
-            </>
+                )}
+                <Button
+                  onClick={() => {
+                    if (pendingSignedSession) void retryPendingSession();
+                    else beginFreshSession();
+                  }}
+                  disabled={sessionSaveInFlight || completionAwaitingWorld}
+                  className="min-h-11 rounded-xl px-5"
+                >
+                  <Sprout data-icon="inline-start" />{' '}
+                  {sessionSaveInFlight
+                    ? 'Saving chapter…'
+                    : pendingSignedSession
+                      ? 'Retry save'
+                      : completionAwaitingWorld
+                        ? 'Waiting for account world…'
+                        : biomeComplete
+                          ? 'Focus here again'
+                          : 'Grow next chapter'}
+                </Button>
+              </div>
+            </dialog>
           )}
 
           {!photoMode && (

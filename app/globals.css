@@ -177,12 +177,12 @@ a {
 }
 
 .completion-card {
-  position: absolute;
+  position: fixed;
   z-index: 40;
   left: 50%;
   top: 50%;
   width: min(520px, calc(100% - 40px));
-  max-height: calc(100% - 24px);
+  max-height: calc(100dvh - 24px);
   margin: 0;
   transform: translate(-50%, -54%);
   overflow-x: hidden;
@@ -196,6 +196,11 @@ a {
   box-shadow: 0 28px 70px rgba(35, 49, 33, 0.27);
   animation: finishIn 720ms cubic-bezier(0.34, 1.32, 0.64, 1);
   backdrop-filter: blur(14px);
+}
+
+.completion-card::backdrop {
+  background: rgba(31, 45, 32, 0.18);
+  backdrop-filter: blur(1px);
 }
 
 .completion-sunburst {
