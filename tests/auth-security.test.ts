@@ -64,6 +64,16 @@ void test('auth mutations reject cross-site, missing, and malformed origins', ()
   );
 });
 
+void test('non-POST mutations must opt into their exact method', () => {
+  const request = new Request(`${APP_ORIGIN}/api/world`, {
+    method: 'PUT',
+    headers: { Origin: APP_ORIGIN },
+  });
+  assert.equal(isSameOriginMutation(request, APP_ORIGIN), false);
+  assert.equal(isSameOriginMutation(request, APP_ORIGIN, ['PUT']), true);
+  assert.equal(isSameOriginMutation(request, APP_ORIGIN, ['PATCH']), false);
+});
+
 void test('the email allowlist fails closed and remains explicit', () => {
   assert.equal(isEmailAllowedByConfig('owner@example.com', undefined), false);
   assert.equal(isEmailAllowedByConfig('owner@example.com', ''), false);

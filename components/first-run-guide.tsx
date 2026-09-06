@@ -98,6 +98,7 @@ export function FirstRunGuide({ hasProgress }: { hasProgress: boolean }) {
       }
     } catch {
       // A blocked storage API should not block the guide or the timer.
+      shouldOpen = true;
     }
     if (!shouldOpen) return;
     const timer = window.setTimeout(() => setOpen(true), 0);

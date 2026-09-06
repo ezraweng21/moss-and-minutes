@@ -1,5 +1,6 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
+import { SITE_ORIGIN } from '@/lib/site-config';
 import './globals.css';
 
 const geistSans = Geist({
@@ -13,9 +14,13 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_ORIGIN),
   title: 'Moss & Minutes — A world grows while you focus',
   description:
     'A 3D focus timer where Pip grows ten connected biome towns one detailed piece at a time and remembers your year of focused sessions.',
+  icons: {
+    icon: '/favicon.svg',
+  },
   openGraph: {
     title: 'Moss & Minutes',
     description: 'A world grows while you focus.',
@@ -34,6 +39,11 @@ export const metadata: Metadata = {
     description: 'A world grows while you focus.',
     images: ['/og.png'],
   },
+};
+
+export const viewport: Viewport = {
+  colorScheme: 'light',
+  themeColor: '#f4f5ee',
 };
 
 export default function RootLayout({

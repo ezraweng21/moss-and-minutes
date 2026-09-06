@@ -143,7 +143,7 @@ The giant signature landmarks—the mountain observatory, hollow-tree library, l
 | `W A S D` or arrow keys                                       | Move Pip                                                                            |
 | Hold `Shift` while moving                                     | Run at the faster manual movement speed                                             |
 | On-screen **Walk / Run on** toggle                            | Keep running enabled for touch, mouse, or keyboard movement without holding `Shift` |
-| On-screen direction pad                                       | Move Pip on touch or with a pointer; buttons are 44 × 44 CSS pixels                 |
+| On-screen direction pad                                       | Move Pip by touch, pointer, keyboard, or assistive-tech activation                  |
 | `M`                                                           | Open or close the full continent atlas outside text fields                          |
 | `T`                                                           | Open or close Living Town outside text fields                                       |
 | `P`                                                           | Open or close World Systems outside text fields                                     |
@@ -151,6 +151,9 @@ The giant signature landmarks—the mountain observatory, hollow-tree library, l
 | Select a minimap or atlas region                              | Travel to that district while the timer is not running                              |
 | Drag in third person                                          | Orbit around Pip                                                                    |
 | Wheel/pinch in third person                                   | Zoom within the configured camera limits                                            |
+| `[` / `]` while the world is focused                          | Orbit in third person or look left and right in first person                        |
+| `Page Up` / `Page Down` while the world is focused            | Tilt the third-person camera or look up and down in first person                    |
+| `+` / `-` while the world is focused                          | Zoom the third-person camera                                                        |
 | `F` or **Enter first person / Show Pip**                      | Toggle first- and third-person views                                                |
 | Click the 3D world in first person on desktop                 | Capture the mouse with pointer lock                                                 |
 | Move the mouse while captured                                 | Look left/right and up/down without reaching the screen edge                        |

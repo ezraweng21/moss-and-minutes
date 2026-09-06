@@ -1,4 +1,6 @@
+import { env } from 'cloudflare:workers';
 import { getCurrentUser } from '@/app/auth';
+import { isSameOriginMutation } from '@/app/auth-security';
 import { normalizeGuestProgressState } from '@/components/guest-progress';
 import { advanceLivingTownAfterSession } from '@/components/living-town';
 import {
@@ -12,6 +14,7 @@ import {
   WorldRebaseConflictError,
 } from '@/lib/focus-persistence';
 import { normalizeSessionId } from '@/lib/progress-integrity';
+import { resolveApplicationOrigin } from '@/lib/site-config';
 
 export const dynamic = 'force-dynamic';
 
@@ -386,6 +389,18 @@ export async function PUT(request: Request) {
     return Response.json(
       { error: 'Sign in to save your world.' },
       { status: 401, headers: NO_STORE_HEADERS },
+    );
+  }
+  if (
+    !isSameOriginMutation(
+      request,
+      resolveApplicationOrigin(request.url, env.APP_ORIGIN),
+      ['PUT'],
+    )
+  ) {
+    return Response.json(
+      { error: 'This request must come from the Moss & Minutes page.' },
+      { status: 403, headers: NO_STORE_HEADERS },
     );
   }
 

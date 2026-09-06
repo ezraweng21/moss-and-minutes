@@ -6,6 +6,7 @@ import {
 } from '@/app/auth-security';
 import { ensureAuthSchema } from '@/db/auth-schema';
 import { getD1 } from '@/db';
+import { resolveApplicationOrigin } from '@/lib/site-config';
 
 export type AuthUser = {
   userId: string;
@@ -439,14 +440,7 @@ function sessionTtlSeconds(): number {
 }
 
 function appOrigin(request: Request): string {
-  if (env.APP_ORIGIN?.trim()) {
-    const configured = new URL(env.APP_ORIGIN);
-    if (!['http:', 'https:'].includes(configured.protocol)) {
-      throw new Error('APP_ORIGIN must use http or https.');
-    }
-    return configured.origin;
-  }
-  return new URL(request.url).origin;
+  return resolveApplicationOrigin(request.url, env.APP_ORIGIN);
 }
 
 function authFailureRedirect(

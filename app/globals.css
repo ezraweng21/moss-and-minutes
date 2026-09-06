@@ -153,6 +153,11 @@ a {
   height: 100%;
 }
 
+.procedural-world canvas:focus-visible {
+  outline: 3px solid rgba(245, 211, 112, 0.96);
+  outline-offset: -4px;
+}
+
 .secret-toast {
   position: absolute;
   z-index: 45;
@@ -178,6 +183,7 @@ a {
   top: 50%;
   width: min(520px, calc(100% - 40px));
   max-height: calc(100% - 24px);
+  margin: 0;
   transform: translate(-50%, -54%);
   overflow-x: hidden;
   overflow-y: auto;

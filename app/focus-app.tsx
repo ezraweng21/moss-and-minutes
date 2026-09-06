@@ -2,6 +2,7 @@
 
 import {
   lazy,
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -1209,6 +1210,48 @@ function buildYearDays(today = new Date()) {
   return cells;
 }
 
+const YearActivityGrid = memo(function YearActivityGrid({
+  activity,
+  days,
+}: {
+  activity: Map<string, DashboardData['activity'][number]>;
+  days: ReturnType<typeof buildYearDays>;
+}) {
+  return (
+    <div className="year-grid min-w-[760px]" aria-hidden="true">
+      {days.map((cell, index) => {
+        if (!cell)
+          return (
+            <span
+              key={`empty-${index}`}
+              className="year-cell is-empty"
+              aria-hidden="true"
+            />
+          );
+        const minutes = activity.get(cell.key)?.minutes ?? 0;
+        const intensity =
+          minutes === 0
+            ? 0
+            : minutes < 25
+              ? 1
+              : minutes < 50
+                ? 2
+                : minutes < 90
+                  ? 3
+                  : 4;
+        return (
+          <span
+            key={cell.key}
+            className={`year-cell intensity-${intensity}`}
+            title={`${cell.label}: ${minutes} focused minutes`}
+            aria-hidden="true"
+          />
+        );
+      })}
+    </div>
+  );
+});
+
 function formatTime(seconds: number) {
   const whole = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(whole / 60)
@@ -1216,14 +1259,20 @@ function formatTime(seconds: number) {
     .padStart(2, '0')}:${(whole % 60).toString().padStart(2, '0')}`;
 }
 
-function playChime(complete = false) {
+function createChimeContext(): AudioContext | null {
   try {
     const AudioContextClass =
       window.AudioContext ||
       (window as typeof window & { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext;
-    if (!AudioContextClass) return;
-    const context = new AudioContextClass();
+    return AudioContextClass ? new AudioContextClass() : null;
+  } catch {
+    return null;
+  }
+}
+
+function playChime(context: AudioContext, complete = false) {
+  try {
     const notes = complete ? [523.25, 659.25, 783.99, 1046.5] : [659.25];
     notes.forEach((frequency, index) => {
       const oscillator = context.createOscillator();
@@ -1243,7 +1292,6 @@ function playChime(complete = false) {
       oscillator.start(context.currentTime + index * 0.12);
       oscillator.stop(context.currentTime + index * 0.12 + 0.6);
     });
-    window.setTimeout(() => void context.close(), 1200);
   } catch {
     // Sound is a small bonus; the timer should never depend on it.
   }
@@ -1373,6 +1421,7 @@ export default function FocusApp({
   const activeSessionStartedAtRef = useRef(0);
   const completionSavedRef = useRef(false);
   const sceneRef = useRef<HTMLDivElement>(null);
+  const completionCardRef = useRef<HTMLDialogElement>(null);
   const replayProgressRef = useRef<number | null>(null);
   const pendingWorldSaveRef = useRef<PendingWorldMutation | null>(null);
   const worldSaveInFlightRef = useRef(false);
@@ -1384,6 +1433,106 @@ export default function FocusApp({
   const progressOutboxRef = useRef<ProgressOutboxItem[]>([]);
   const outboxFlushInFlightRef = useRef(false);
   const outboxStorageAvailableRef = useRef(true);
+  const chimeContextRef = useRef<AudioContext | null>(null);
+
+  const getChimeContext = useCallback(() => {
+    if (!chimeContextRef.current || chimeContextRef.current.state === 'closed')
+      chimeContextRef.current = createChimeContext();
+    return chimeContextRef.current;
+  }, []);
+
+  const unlockChime = useCallback(() => {
+    const context = getChimeContext();
+    if (context?.state === 'suspended') void context.resume().catch(() => {});
+  }, [getChimeContext]);
+
+  const ringChime = useCallback(
+    (complete = false) => {
+      const context = getChimeContext();
+      if (!context) return;
+      if (context.state === 'suspended') {
+        void context
+          .resume()
+          .then(() => playChime(context, complete))
+          .catch(() => {});
+        return;
+      }
+      playChime(context, complete);
+    },
+    [getChimeContext],
+  );
+
+  useEffect(
+    () => () => {
+      const context = chimeContextRef.current;
+      chimeContextRef.current = null;
+      if (context && context.state !== 'closed') void context.close();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!soundOn) return;
+    const unlockFromGesture = () => {
+      unlockChime();
+      window.removeEventListener('pointerdown', unlockFromGesture, true);
+      window.removeEventListener('keydown', unlockFromGesture, true);
+    };
+    window.addEventListener('pointerdown', unlockFromGesture, true);
+    window.addEventListener('keydown', unlockFromGesture, true);
+    return () => {
+      window.removeEventListener('pointerdown', unlockFromGesture, true);
+      window.removeEventListener('keydown', unlockFromGesture, true);
+    };
+  }, [soundOn, unlockChime]);
+
+  useEffect(() => {
+    if (!completed || completionDismissed || photoMode) return;
+    const card = completionCardRef.current;
+    if (!card) return;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const focusCard = window.requestAnimationFrame(() => {
+      const firstAction = card.querySelector<HTMLElement>(
+        'button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+      );
+      (firstAction ?? card).focus({ preventScroll: true });
+    });
+    const trapFocus = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const actions = Array.from(
+        card.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (actions.length === 0) {
+        event.preventDefault();
+        card.focus({ preventScroll: true });
+        return;
+      }
+      const first = actions[0];
+      const last = actions.at(-1)!;
+      if (document.activeElement === card) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    card.addEventListener('keydown', trapFocus);
+    return () => {
+      window.cancelAnimationFrame(focusCard);
+      card.removeEventListener('keydown', trapFocus);
+      if (previousFocus?.isConnected)
+        previousFocus.focus({ preventScroll: true });
+    };
+  }, [completed, completionDismissed, photoMode]);
 
   const replaceProgressOutbox = useCallback(
     (
@@ -1563,14 +1712,33 @@ export default function FocusApp({
         AUDIO_EFFECTS_STORAGE_KEY,
         soundOn ? 'on' : 'off',
       );
+    } catch {
+      // The preference still works for this visit when storage is unavailable.
+    }
+  }, [localPreferencesHydrated, soundOn]);
+
+  useEffect(() => {
+    if (!localPreferencesHydrated) return;
+    try {
       window.localStorage.setItem(
         PIP_FOLLOWS_BUILDS_STORAGE_KEY,
         pipFollowsBuilds ? 'on' : 'off',
       );
     } catch {
-      // Preferences still work for this visit when storage is unavailable.
+      // The preference still works for this visit when storage is unavailable.
     }
-  }, [localPreferencesHydrated, pipFollowsBuilds, soundOn]);
+  }, [localPreferencesHydrated, pipFollowsBuilds]);
+
+  useEffect(() => {
+    const syncPreference = (event: StorageEvent) => {
+      if (event.key === AUDIO_EFFECTS_STORAGE_KEY)
+        setSoundOn(event.newValue !== 'off');
+      if (event.key === PIP_FOLLOWS_BUILDS_STORAGE_KEY)
+        setPipFollowsBuilds(event.newValue !== 'off');
+    };
+    window.addEventListener('storage', syncPreference);
+    return () => window.removeEventListener('storage', syncPreference);
+  }, []);
 
   const chooseWorldQuality = useCallback((mode: WorldQualityMode) => {
     setWorldQualityMode(mode);
@@ -1626,25 +1794,36 @@ export default function FocusApp({
   const currentMicroPiece = completed
     ? 8
     : Math.min(8, Math.floor(currentActionProgress * 8) + 1);
+  const worldMutationReady =
+    worldSystemsHydrated &&
+    worldSystemsSaveEnabled &&
+    loadedWorldScope === persistenceScope;
+  const completionAwaitingWorld = Boolean(
+    initialUser &&
+    completed &&
+    !tourMode &&
+    !worldMutationReady &&
+    !sessionSaveInFlight &&
+    !pendingSignedSession,
+  );
   const sessionLocked =
     running ||
     (!completed && remaining < activeTimerDuration) ||
     sessionSaveInFlight ||
     Boolean(pendingSignedSession) ||
-    Boolean(activeTransit);
+    Boolean(activeTransit) ||
+    completionAwaitingWorld;
   const sessionLockReason = sessionSaveInFlight
     ? 'Wait for this completed chapter to finish saving'
     : pendingSignedSession
       ? 'Retry the completed chapter save first'
-      : activeTransit
-        ? 'Finish the current transit route before changing this session'
-        : running
-          ? 'Pause Pip before changing this session'
-          : 'Reset the paused session before changing it';
-  const worldMutationReady =
-    worldSystemsHydrated &&
-    worldSystemsSaveEnabled &&
-    loadedWorldScope === persistenceScope;
+      : completionAwaitingWorld
+        ? 'Wait for the account world to reconnect before starting another chapter'
+        : activeTransit
+          ? 'Finish the current transit route before changing this session'
+          : running
+            ? 'Pause the timer before changing this session'
+            : 'Reset the paused session before changing it';
   const requireWorldMutationReady = useCallback(() => {
     if (
       worldSystemsHydrated &&
@@ -1967,6 +2146,7 @@ export default function FocusApp({
 
   useEffect(() => {
     let active = true;
+    void syncWake;
     if (initialUser && accountProgressRevision === 0) return;
     if (!initialUser) {
       const timer = window.setTimeout(() => {
@@ -2086,6 +2266,7 @@ export default function FocusApp({
     accountProgressRevision,
     initialUser,
     persistenceScope,
+    syncWake,
     worldOutboxStorageKey,
   ]);
 
@@ -2578,9 +2759,9 @@ export default function FocusApp({
     if (!completionSavedRef.current && worldMutationReady) {
       completionSavedRef.current = true;
       void saveCompletedSession();
-      if (soundOn) playChime(true);
+      if (soundOn) ringChime(true);
     }
-  }, [saveCompletedSession, soundOn, worldMutationReady]);
+  }, [ringChime, saveCompletedSession, soundOn, worldMutationReady]);
 
   useEffect(() => {
     if (
@@ -2593,10 +2774,11 @@ export default function FocusApp({
       return;
     completionSavedRef.current = true;
     void saveCompletedSession();
-    if (soundOn) playChime(true);
+    if (soundOn) ringChime(true);
   }, [
     activeSessionId,
     completed,
+    ringChime,
     saveCompletedSession,
     soundOn,
     timerHydrated,
@@ -2631,9 +2813,11 @@ export default function FocusApp({
       seconds <= 0 ||
       sessionSaveInFlight ||
       pendingSignedSession ||
-      activeTransit
+      activeTransit ||
+      completionAwaitingWorld
     )
       return;
+    if (soundOn) unlockChime();
     if (completed || !activeSessionIdRef.current) {
       completionSavedRef.current = false;
       const sessionId = persistentId('session');
@@ -2654,7 +2838,13 @@ export default function FocusApp({
   };
 
   const beginFreshSession = () => {
-    if (sessionSaveInFlight || pendingSignedSession || activeTransit) return;
+    if (
+      sessionSaveInFlight ||
+      pendingSignedSession ||
+      activeTransit ||
+      completionAwaitingWorld
+    )
+      return;
     setTourMode(false);
     begin(duration);
   };
@@ -2670,6 +2860,7 @@ export default function FocusApp({
   };
 
   const chooseDuration = (minutes: number) => {
+    if (completionAwaitingWorld) return;
     const seconds = minutes * 60;
     setRunning(false);
     setCompleted(false);
@@ -2689,7 +2880,8 @@ export default function FocusApp({
   };
 
   const reset = () => {
-    if (sessionSaveInFlight || pendingSignedSession) return;
+    if (sessionSaveInFlight || pendingSignedSession || completionAwaitingWorld)
+      return;
     setRunning(false);
     setCompleted(false);
     setCompletionDismissed(false);
@@ -2773,6 +2965,7 @@ export default function FocusApp({
   };
 
   const startTour = () => {
+    if (soundOn) unlockChime();
     clearActiveSession();
     setTourMode(true);
     setRemaining(60);
@@ -2810,7 +3003,7 @@ export default function FocusApp({
           );
         }
       }
-      if (soundOn) playChime(false);
+      if (soundOn) ringChime(false);
       return;
     }
     const isNew = !foundSecrets.includes(secret.id);
@@ -2842,7 +3035,7 @@ export default function FocusApp({
           setStatsError(error.message);
         });
     }
-    if (soundOn) playChime(false);
+    if (soundOn) ringChime(false);
   };
 
   const revealSecretById = (secretId: string) => {
@@ -2886,9 +3079,9 @@ export default function FocusApp({
         livingTown: action(previous.livingTown).state,
       }));
       setWorldSystemToast(result.summary);
-      if (result.changed && soundOn) playChime(false);
+      if (result.changed && soundOn) ringChime(false);
     },
-    [requireWorldMutationReady, soundOn, worldSystems.livingTown],
+    [requireWorldMutationReady, ringChime, soundOn, worldSystems.livingTown],
   );
 
   const chooseTownBlueprint = useCallback(
@@ -2965,7 +3158,7 @@ export default function FocusApp({
       livingTown: claimTownQuest(previous.livingTown, questId).state,
     }));
     setWorldSystemToast(result.summary);
-    if (result.claimed && soundOn) playChime(false);
+    if (result.claimed && soundOn) ringChime(false);
   };
 
   const converseWithResident = useCallback(
@@ -2977,9 +3170,9 @@ export default function FocusApp({
         livingTown: talkToResident(previous.livingTown, residentId).state,
       }));
       setWorldSystemToast(result.summary);
-      if (result.talked && soundOn) playChime(false);
+      if (result.talked && soundOn) ringChime(false);
     },
-    [requireWorldMutationReady, soundOn, worldSystems.livingTown],
+    [requireWorldMutationReady, ringChime, soundOn, worldSystems.livingTown],
   );
 
   useEffect(() => {
@@ -3354,7 +3547,10 @@ export default function FocusApp({
           />
           <PeacefulAudioControl
             chimesOn={soundOn}
-            onChimesChange={setSoundOn}
+            onChimesChange={(enabled) => {
+              setSoundOn(enabled);
+              if (enabled) unlockChime();
+            }}
           />
           {initialUser && (
             <form action={signOutPath} method="post" target="_top">
@@ -3400,6 +3596,7 @@ export default function FocusApp({
 
       <section
         id="timer"
+        tabIndex={-1}
         className="mx-auto grid w-full max-w-[1600px] grid-cols-[minmax(0,1fr)] scroll-mt-4 gap-3 px-3 pb-4 pt-3 sm:px-5 lg:grid-cols-[326px_minmax(0,1fr)] lg:gap-4"
       >
         <aside className="order-1 flex min-w-0 flex-col rounded-[16px] border border-border bg-card/96 p-4 shadow-[0_14px_36px_rgba(45,55,36,0.07)] sm:p-5 lg:min-h-[calc(100dvh-108px)]">
@@ -3667,11 +3864,13 @@ export default function FocusApp({
                 ? 'Saving this completed chapter to your account…'
                 : pendingSignedSession
                   ? 'This completed chapter is waiting to sync. Use Retry save before starting another session.'
-                  : activeTransit
-                    ? 'Finish the current transit route before starting or changing a focus session.'
-                    : running
-                      ? 'Pause Pip before changing the duration, resetting, or opening a preview.'
-                      : 'Reset this paused session before changing the duration or opening a preview.'}
+                  : completionAwaitingWorld
+                    ? 'This finished chapter is safe in this tab. Reconnect to load your account world before starting another session.'
+                    : activeTransit
+                      ? 'Finish the current transit route before starting or changing a focus session.'
+                      : running
+                        ? 'Pause the timer before changing the duration, resetting, or opening a preview.'
+                        : 'Reset this paused session before changing the duration or opening a preview.'}
             </p>
           )}
 
@@ -3683,7 +3882,11 @@ export default function FocusApp({
                 else if (completed) beginFreshSession();
                 else begin();
               }}
-              disabled={sessionSaveInFlight || Boolean(activeTransit)}
+              disabled={
+                sessionSaveInFlight ||
+                Boolean(activeTransit) ||
+                completionAwaitingWorld
+              }
               size="lg"
               className="h-12 rounded-lg text-base shadow-[0_8px_20px_rgba(55,88,55,0.18)]"
             >
@@ -3694,6 +3897,11 @@ export default function FocusApp({
                 />
               ) : pendingSignedSession ? (
                 <RotateCcw data-icon="inline-start" />
+              ) : completionAwaitingWorld ? (
+                <Timer
+                  data-icon="inline-start"
+                  className="animate-pulse motion-reduce:animate-none"
+                />
               ) : activeTransit ? (
                 <Footprints data-icon="inline-start" />
               ) : running ? (
@@ -3705,15 +3913,17 @@ export default function FocusApp({
                 ? 'Saving chapter…'
                 : pendingSignedSession
                   ? 'Retry save'
-                  : activeTransit
-                    ? 'Traveling…'
-                    : running
-                      ? 'Pause Pip'
-                      : completed
-                        ? 'Build again'
-                        : remaining < activeTimerDuration
-                          ? 'Resume building'
-                          : 'Start building'}
+                  : completionAwaitingWorld
+                    ? 'Waiting for account world…'
+                    : activeTransit
+                      ? 'Traveling…'
+                      : running
+                        ? 'Pause timer'
+                        : completed
+                          ? 'Build again'
+                          : remaining < activeTimerDuration
+                            ? 'Resume building'
+                            : 'Start building'}
             </Button>
             <Button
               onClick={reset}
@@ -3721,7 +3931,8 @@ export default function FocusApp({
                 running ||
                 sessionSaveInFlight ||
                 Boolean(pendingSignedSession) ||
-                Boolean(activeTransit)
+                Boolean(activeTransit) ||
+                completionAwaitingWorld
               }
               variant="outline"
               size="icon-lg"
@@ -3731,22 +3942,26 @@ export default function FocusApp({
                   ? 'Wait for the session to finish saving'
                   : pendingSignedSession
                     ? 'Retry the session save before resetting'
-                    : activeTransit
-                      ? 'Finish the transit route before resetting'
-                      : running
-                        ? 'Pause before resetting the timer'
-                        : 'Reset timer'
+                    : completionAwaitingWorld
+                      ? 'Reconnect before resetting this completed session'
+                      : activeTransit
+                        ? 'Finish the transit route before resetting'
+                        : running
+                          ? 'Pause before resetting the timer'
+                          : 'Reset timer'
               }
               title={
                 sessionSaveInFlight
                   ? 'Wait for the Session to Finish Saving'
                   : pendingSignedSession
                     ? 'Retry the Session Save Before Resetting'
-                    : activeTransit
-                      ? 'Finish the Transit Route Before Resetting'
-                      : running
-                        ? 'Pause Before Resetting'
-                        : 'Reset Timer'
+                    : completionAwaitingWorld
+                      ? 'Reconnect Before Resetting This Completed Session'
+                      : activeTransit
+                        ? 'Finish the Transit Route Before Resetting'
+                        : running
+                          ? 'Pause Before Resetting'
+                          : 'Reset Timer'
               }
             >
               <RotateCcw aria-hidden="true" />
@@ -4360,7 +4575,7 @@ export default function FocusApp({
               <button
                 type="button"
                 onClick={() => converseWithResident(nearbyResident.id)}
-                className="absolute bottom-[162px] left-3 z-30 flex min-h-11 max-w-[calc(100%_-_10.5rem)] items-center gap-3 rounded-lg border border-white/35 bg-[#263f39]/98 px-3 py-2.5 text-left text-white shadow-lg transition-[background-color,transform] hover:-translate-y-0.5 hover:bg-[#315149] focus-visible:outline-[#f5d370] motion-reduce:transform-none motion-reduce:transition-none sm:bottom-24 sm:left-auto sm:right-5 sm:max-w-[min(72vw,320px)]"
+                className="absolute bottom-[162px] left-3 z-30 flex min-h-11 max-w-[calc(100%_-_10.5rem)] items-center gap-3 rounded-lg border border-white/35 bg-[#263f39]/98 px-3 py-2.5 text-left text-white shadow-lg transition-[background-color,transform] hover:-translate-y-0.5 hover:bg-[#315149] focus-visible:outline-[#f5d370] motion-reduce:transform-none motion-reduce:transition-none sm:bottom-[154px] sm:left-5 sm:right-auto sm:max-w-[min(72vw,320px)]"
                 aria-label={`Talk to ${nearbyResident.name}`}
                 title={`Talk to ${nearbyResident.name} (E)`}
               >
@@ -4411,118 +4626,133 @@ export default function FocusApp({
           )}
 
           {completed && !completionDismissed && !photoMode && (
-            <section
-              className="completion-card"
-              aria-label="Session completion"
-              aria-live="polite"
-            >
-              <span className="completion-sunburst" aria-hidden="true" />
-              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6d7969]">
-                {tourMode ? 'Preview complete' : 'Session complete'}
-              </p>
-              <h2 className="mt-2 text-balance text-3xl font-semibold tracking-[-0.055em] text-[#30412f] sm:text-5xl">
-                {tourMode
-                  ? `${activeBiome.name} revealed.`
-                  : biomeComplete
-                    ? `${activeBiome.name} is complete.`
-                    : `${activeBiome.name} grew.`}
-              </h2>
-              <p className="mx-auto mt-3 max-w-[42ch] text-sm leading-6 text-[#5b6958]">
-                {tourMode
-                  ? 'That was the quick tour. Choose a real focus session when you are ready to earn XP and add it to your year.'
-                  : sessionSaveInFlight
-                    ? 'Pip finished the build and is saving this chapter to your account now.'
-                    : pendingSignedSession
-                      ? 'The build is safe in this tab, but the chapter still needs to sync. Keep this tab open and use Retry save.'
-                      : 'You made space to focus, and Pip made somewhere lovely. This session is now part of your year in the valley.'}
-              </p>
-              {!tourMode && lastAward && (
-                <div className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-[#f1d77f]/35 px-4 py-2 text-xs font-bold text-[#5d4a1f]">
-                  <Star className="size-3.5 fill-current" /> +{lastAward.xp} XP
-                  · {lastAward.label}
-                </div>
-              )}
-              {!tourMode && lastTownResult && !lastTownResult.duplicate && (
-                <div className="mx-auto mt-3 max-w-[620px] rounded-lg border border-[#b9c9aa] bg-white/58 px-4 py-3 text-left">
-                  <p className="text-xs font-semibold leading-5 text-[#42513f]">
-                    {lastTownResult.summary}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {lastTownResult.rewards.map((reward) => {
-                      const resource = TOWN_RESOURCES.find(
-                        (item) => item.id === reward.resource,
-                      );
-                      return (
-                        <span
-                          key={reward.resource}
-                          className="rounded-full bg-[#263f39]/8 px-2.5 py-1 text-[10px] font-bold text-[#4a5a46] tabular-nums"
-                        >
-                          <span aria-hidden="true">{resource?.icon}</span> +
-                          {reward.amount} {resource?.label ?? reward.resource}
-                        </span>
-                      );
-                    })}
-                    {lastTownResult.advancedQuestIds.length > 0 && (
-                      <span className="rounded-full bg-[#f1d77f]/42 px-2.5 py-1 text-[10px] font-bold text-[#67521f]">
-                        {lastTownResult.advancedQuestIds.length} quest
-                        {lastTownResult.advancedQuestIds.length === 1
-                          ? ''
-                          : 's'}{' '}
-                        advanced
-                      </span>
-                    )}
+            <>
+              <div
+                className="absolute inset-0 z-[39] bg-[#1f2d20]/18 backdrop-blur-[1px]"
+                aria-hidden="true"
+              />
+              <dialog
+                ref={completionCardRef}
+                open
+                aria-modal="true"
+                tabIndex={-1}
+                data-completion-dialog
+                className="completion-card focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370]"
+                aria-label="Session completion"
+                aria-live="polite"
+              >
+                <span className="completion-sunburst" aria-hidden="true" />
+                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6d7969]">
+                  {tourMode ? 'Preview complete' : 'Session complete'}
+                </p>
+                <h2 className="mt-2 text-balance text-3xl font-semibold tracking-[-0.055em] text-[#30412f] sm:text-5xl">
+                  {tourMode
+                    ? `${activeBiome.name} revealed.`
+                    : biomeComplete
+                      ? `${activeBiome.name} is complete.`
+                      : `${activeBiome.name} grew.`}
+                </h2>
+                <p className="mx-auto mt-3 max-w-[42ch] text-sm leading-6 text-[#5b6958]">
+                  {tourMode
+                    ? 'That was the quick tour. Choose a real focus session when you are ready to earn XP and add it to your year.'
+                    : sessionSaveInFlight
+                      ? 'Pip finished the build and is saving this chapter to your account now.'
+                      : pendingSignedSession
+                        ? 'The build is safe in this tab, but the chapter still needs to sync. Keep this tab open and use Retry save.'
+                        : completionAwaitingWorld
+                          ? 'The finished chapter is safe in this tab. Reconnect so your account world can load; Moss & Minutes will then save it automatically.'
+                          : 'You made space to focus, and Pip made somewhere lovely. This session is now part of your year in the valley.'}
+                </p>
+                {!tourMode && lastAward && (
+                  <div className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-[#f1d77f]/35 px-4 py-2 text-xs font-bold text-[#5d4a1f]">
+                    <Star className="size-3.5 fill-current" /> +{lastAward.xp}{' '}
+                    XP · {lastAward.label}
                   </div>
-                </div>
-              )}
-              <div className="mt-5 flex flex-wrap justify-center gap-2">
-                <Button
-                  onClick={() => setCompletionDismissed(true)}
-                  disabled={
-                    sessionSaveInFlight || Boolean(pendingSignedSession)
-                  }
-                  variant="outline"
-                  className="min-h-11 rounded-xl px-5"
-                >
-                  <MapIcon data-icon="inline-start" />{' '}
-                  {worldBuildProgress >= 0.999
-                    ? 'Explore the finished district'
-                    : 'Explore today’s additions'}
-                </Button>
-                {!tourMode && (
+                )}
+                {!tourMode && lastTownResult && !lastTownResult.duplicate && (
+                  <div className="mx-auto mt-3 max-w-[620px] rounded-lg border border-[#b9c9aa] bg-white/58 px-4 py-3 text-left">
+                    <p className="text-xs font-semibold leading-5 text-[#42513f]">
+                      {lastTownResult.summary}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {lastTownResult.rewards.map((reward) => {
+                        const resource = TOWN_RESOURCES.find(
+                          (item) => item.id === reward.resource,
+                        );
+                        return (
+                          <span
+                            key={reward.resource}
+                            className="rounded-full bg-[#263f39]/8 px-2.5 py-1 text-[10px] font-bold text-[#4a5a46] tabular-nums"
+                          >
+                            <span aria-hidden="true">{resource?.icon}</span> +
+                            {reward.amount} {resource?.label ?? reward.resource}
+                          </span>
+                        );
+                      })}
+                      {lastTownResult.advancedQuestIds.length > 0 && (
+                        <span className="rounded-full bg-[#f1d77f]/42 px-2.5 py-1 text-[10px] font-bold text-[#67521f]">
+                          {lastTownResult.advancedQuestIds.length} quest
+                          {lastTownResult.advancedQuestIds.length === 1
+                            ? ''
+                            : 's'}{' '}
+                          advanced
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
                   <Button
-                    onClick={() => {
-                      setCompletionDismissed(true);
-                      openLivingTown('chronicle');
-                    }}
+                    onClick={() => setCompletionDismissed(true)}
                     disabled={
                       sessionSaveInFlight || Boolean(pendingSignedSession)
                     }
                     variant="outline"
                     className="min-h-11 rounded-xl px-5"
                   >
-                    <Building2 data-icon="inline-start" aria-hidden="true" />{' '}
-                    Open Town Chronicle
+                    <MapIcon data-icon="inline-start" />{' '}
+                    {worldBuildProgress >= 0.999
+                      ? 'Explore the finished district'
+                      : 'Explore today’s additions'}
                   </Button>
-                )}
-                <Button
-                  onClick={() => {
-                    if (pendingSignedSession) void retryPendingSession();
-                    else beginFreshSession();
-                  }}
-                  disabled={sessionSaveInFlight}
-                  className="min-h-11 rounded-xl px-5"
-                >
-                  <Sprout data-icon="inline-start" />{' '}
-                  {sessionSaveInFlight
-                    ? 'Saving chapter…'
-                    : pendingSignedSession
-                      ? 'Retry save'
-                      : biomeComplete
-                        ? 'Focus here again'
-                        : 'Grow next chapter'}
-                </Button>
-              </div>
-            </section>
+                  {!tourMode && (
+                    <Button
+                      onClick={() => {
+                        setCompletionDismissed(true);
+                        openLivingTown('chronicle');
+                      }}
+                      disabled={
+                        sessionSaveInFlight || Boolean(pendingSignedSession)
+                      }
+                      variant="outline"
+                      className="min-h-11 rounded-xl px-5"
+                    >
+                      <Building2 data-icon="inline-start" aria-hidden="true" />{' '}
+                      Open Town Chronicle
+                    </Button>
+                  )}
+                  <Button
+                    onClick={() => {
+                      if (pendingSignedSession) void retryPendingSession();
+                      else beginFreshSession();
+                    }}
+                    disabled={sessionSaveInFlight || completionAwaitingWorld}
+                    className="min-h-11 rounded-xl px-5"
+                  >
+                    <Sprout data-icon="inline-start" />{' '}
+                    {sessionSaveInFlight
+                      ? 'Saving chapter…'
+                      : pendingSignedSession
+                        ? 'Retry save'
+                        : completionAwaitingWorld
+                          ? 'Waiting for account world…'
+                          : biomeComplete
+                            ? 'Focus here again'
+                            : 'Grow next chapter'}
+                  </Button>
+                </div>
+              </dialog>
+            </>
           )}
 
           {!photoMode && (
@@ -4546,7 +4776,11 @@ export default function FocusApp({
                         ? 'Pip is parked · the world is still growing'
                         : pipActivity === 'building'
                           ? `Pip · ${currentJob.label}`
-                          : `Pip is heading to work · ${currentJob.label}`
+                          : pipActivity === 'walking-to-site'
+                            ? `Pip is heading to work · ${currentJob.label}`
+                            : pipActivity === 'exploring'
+                              ? 'Pip is exploring · the world is still growing'
+                              : 'Pip is staying put · the world is still growing'
                       : 'Chapter progress'}
                   </span>
                 </span>
@@ -4556,7 +4790,11 @@ export default function FocusApp({
                       ? 'follow off'
                       : pipActivity === 'building'
                         ? `detail pass ${currentMicroPiece}/8`
-                        : 'next site'
+                        : pipActivity === 'walking-to-site'
+                          ? 'next site'
+                          : pipActivity === 'exploring'
+                            ? 'manual route'
+                            : 'follow paused'
                     : `${builtCount}/${jobs.length} actions`}
                 </span>
               </div>
@@ -4713,37 +4951,7 @@ export default function FocusApp({
                   focused minutes across {yearTotals.sessions} sessions.{' '}
                   {weekMinutes} minutes during the last seven days.
                 </figcaption>
-                <div className="year-grid min-w-[760px]" aria-hidden="true">
-                  {yearDays.map((cell, index) => {
-                    if (!cell)
-                      return (
-                        <span
-                          key={`empty-${index}`}
-                          className="year-cell is-empty"
-                          aria-hidden="true"
-                        />
-                      );
-                    const minutes = activityMap.get(cell.key)?.minutes ?? 0;
-                    const intensity =
-                      minutes === 0
-                        ? 0
-                        : minutes < 25
-                          ? 1
-                          : minutes < 50
-                            ? 2
-                            : minutes < 90
-                              ? 3
-                              : 4;
-                    return (
-                      <span
-                        key={cell.key}
-                        className={`year-cell intensity-${intensity}`}
-                        title={`${cell.label}: ${minutes} focused minutes`}
-                        aria-hidden="true"
-                      />
-                    );
-                  })}
-                </div>
+                <YearActivityGrid activity={activityMap} days={yearDays} />
               </figure>
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[10px] text-muted-foreground">

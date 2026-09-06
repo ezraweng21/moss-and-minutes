@@ -9,14 +9,15 @@
       "binding": "DB",
       "database_name": "moss-and-minutes",
       "database_id": "941690e0-b943-41c2-9925-6d0ce2a945fe",
-      "migrations_dir": "./drizzle"
-    }
+      "migrations_dir": "./drizzle",
+    },
   ],
   "vars": {
     "ALLOWED_EMAILS": "ezraweng21@gmail.com",
-    "SESSION_TTL_DAYS": "30"
+    "APP_ORIGIN": "https://moss-and-minutes.ezwhallway.workers.dev",
+    "SESSION_TTL_DAYS": "30",
   },
   "observability": {
-    "enabled": true
-  }
+    "enabled": true,
+  },
 }

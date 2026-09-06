@@ -1127,7 +1127,7 @@ export function InfiniteWorld({
     renderer.domElement.tabIndex = 0;
     renderer.domElement.setAttribute(
       'aria-label',
-      `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Click the world, then use W A S D or arrow keys to walk Pip. In third person, drag with either mouse button to orbit, then use the wheel to zoom. On touch screens, drag to orbit and pinch to zoom. In first person, click the world to capture the mouse, drag as a fallback, and press Escape to release it.`,
+      `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Click the world, then use W A S D or arrow keys to walk Pip. In third person, drag with either mouse button or use the left and right bracket keys to orbit; use the wheel or plus and minus keys to zoom; use Page Up and Page Down to tilt. On touch screens, drag to orbit and pinch to zoom. In first person, click the world to capture the mouse or drag as a fallback; bracket and Page Up or Page Down keys also look around; press Escape to release the mouse.`,
     );
     renderer.domElement.style.touchAction = 'none';
     mount.insertBefore(renderer.domElement, mount.firstChild);
@@ -1201,6 +1201,27 @@ export function InfiniteWorld({
     };
     controls.addEventListener('start', onOrbitStart);
     controls.addEventListener('end', onOrbitEnd);
+    const normalizeModifiedOrbit = (event: PointerEvent) => {
+      if (
+        viewModeRef.current !== 'third' ||
+        (event.button !== 0 && event.button !== 2) ||
+        (!event.shiftKey && !event.ctrlKey && !event.metaKey)
+      )
+        return;
+      const button = event.button === 0 ? 'LEFT' : 'RIGHT';
+      const original = controls.mouseButtons[button];
+      // OrbitControls normally turns modifier + rotate into a disabled pan.
+      // Temporarily invert its mapping so Shift-to-run never blocks orbiting.
+      controls.mouseButtons[button] = THREE.MOUSE.PAN;
+      queueMicrotask(() => {
+        controls.mouseButtons[button] = original;
+      });
+    };
+    renderer.domElement.addEventListener(
+      'pointerdown',
+      normalizeModifiedOrbit,
+      { capture: true },
+    );
 
     const hemisphere = new THREE.HemisphereLight(
       light.hemi,
@@ -7351,7 +7372,9 @@ export function InfiniteWorld({
         ),
       );
       const modalOpen = Boolean(
-        document.querySelector('[data-slot="dialog-content"]'),
+        document.querySelector(
+          '[data-slot="dialog-content"], [data-completion-dialog]',
+        ),
       );
       const sceneHasKeyboardFocus =
         document.activeElement === renderer.domElement ||
@@ -7393,6 +7416,50 @@ export function InfiniteWorld({
         toggleView();
         return;
       }
+      if (
+        value &&
+        !event.repeat &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey
+      ) {
+        const cameraKey = event.key.toLowerCase();
+        if (viewModeRef.current === 'first') {
+          let lookChanged = true;
+          if (cameraKey === '[') updateFirstPersonLook(-58, 0);
+          else if (cameraKey === ']') updateFirstPersonLook(58, 0);
+          else if (cameraKey === 'pageup') updateFirstPersonLook(0, -48);
+          else if (cameraKey === 'pagedown') updateFirstPersonLook(0, 48);
+          else lookChanged = false;
+          if (lookChanged) {
+            event.preventDefault();
+            renderer.domElement.dataset.firstPersonLookRevision = String(
+              Number(
+                renderer.domElement.dataset.firstPersonLookRevision ?? '0',
+              ) + 1,
+            );
+            return;
+          }
+        }
+        if (viewModeRef.current === 'third') {
+          let cameraChanged = true;
+          if (cameraKey === '[') controls.rotateLeft(Math.PI / 24);
+          else if (cameraKey === ']') controls.rotateLeft(-Math.PI / 24);
+          else if (cameraKey === 'pageup') controls.rotateUp(Math.PI / 32);
+          else if (cameraKey === 'pagedown') controls.rotateUp(-Math.PI / 32);
+          else if (cameraKey === '+' || cameraKey === '=')
+            controls.dollyIn(0.88);
+          else if (cameraKey === '-' || cameraKey === '_')
+            controls.dollyOut(0.88);
+          else cameraChanged = false;
+          if (cameraChanged) {
+            event.preventDefault();
+            controls.update();
+            publishCameraState();
+            return;
+          }
+        }
+      }
       const direction = directionForKey(event.key.toLowerCase());
       if (!direction) return;
       event.preventDefault();
@@ -7411,34 +7478,65 @@ export function InfiniteWorld({
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onWindowBlur);
 
-    const dpadButtons = Array.from(
-      mount.querySelectorAll<HTMLButtonElement>('[data-move]'),
-    );
-    const dpadCleanups: Array<() => void> = [];
-    dpadButtons.forEach((button) => {
-      const direction = button.dataset.move as keyof typeof inputs;
-      const start = (event: PointerEvent) => {
-        event.preventDefault();
-        event.stopPropagation();
-        setInput(direction, true);
-        button.setPointerCapture(event.pointerId);
-      };
-      const stop = (event: PointerEvent) => {
-        event.preventDefault();
-        event.stopPropagation();
-        setInput(direction, false);
-      };
-      button.addEventListener('pointerdown', start);
-      button.addEventListener('pointerup', stop);
-      button.addEventListener('pointercancel', stop);
-      button.addEventListener('lostpointercapture', stop);
-      dpadCleanups.push(() => {
-        button.removeEventListener('pointerdown', start);
-        button.removeEventListener('pointerup', stop);
-        button.removeEventListener('pointercancel', stop);
-        button.removeEventListener('lostpointercapture', stop);
-      });
-    });
+    const dpadPulseTimers = new Map<keyof typeof inputs, number>();
+    const dpadButton = (target: EventTarget | null) => {
+      if (!(target instanceof Element)) return null;
+      const button = target.closest<HTMLButtonElement>('[data-move]');
+      return button && mount.contains(button) ? button : null;
+    };
+    const dpadDirection = (
+      button: HTMLButtonElement,
+    ): keyof typeof inputs | null => {
+      const direction = button.dataset.move;
+      return direction === 'up' ||
+        direction === 'down' ||
+        direction === 'left' ||
+        direction === 'right'
+        ? direction
+        : null;
+    };
+    const onDpadPointerDown = (event: PointerEvent) => {
+      const button = dpadButton(event.target);
+      if (!button || !event.isPrimary) return;
+      const direction = dpadDirection(button);
+      if (!direction) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setInput(direction, true);
+      button.setPointerCapture(event.pointerId);
+    };
+    const onDpadPointerStop = (event: PointerEvent) => {
+      const button = dpadButton(event.target);
+      if (!button) return;
+      const direction = dpadDirection(button);
+      if (!direction) return;
+      if (event.cancelable) event.preventDefault();
+      event.stopPropagation();
+      setInput(direction, false);
+    };
+    const onDpadKeyboardClick = (event: MouseEvent) => {
+      if (event.detail !== 0) return;
+      const button = dpadButton(event.target);
+      if (!button) return;
+      const direction = dpadDirection(button);
+      if (!direction) return;
+      event.preventDefault();
+      const existing = dpadPulseTimers.get(direction);
+      if (existing) window.clearTimeout(existing);
+      setInput(direction, true);
+      dpadPulseTimers.set(
+        direction,
+        window.setTimeout(() => {
+          setInput(direction, false);
+          dpadPulseTimers.delete(direction);
+        }, 180),
+      );
+    };
+    mount.addEventListener('pointerdown', onDpadPointerDown);
+    mount.addEventListener('pointerup', onDpadPointerStop);
+    mount.addEventListener('pointercancel', onDpadPointerStop);
+    mount.addEventListener('lostpointercapture', onDpadPointerStop);
+    mount.addEventListener('click', onDpadKeyboardClick);
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -9157,6 +9255,11 @@ export function InfiniteWorld({
       resizeObserver.disconnect();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener(
+        'pointerdown',
+        normalizeModifiedOrbit,
+        { capture: true },
+      );
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -9177,7 +9280,12 @@ export function InfiniteWorld({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
-      dpadCleanups.forEach((cleanup) => cleanup());
+      mount.removeEventListener('pointerdown', onDpadPointerDown);
+      mount.removeEventListener('pointerup', onDpadPointerStop);
+      mount.removeEventListener('pointercancel', onDpadPointerStop);
+      mount.removeEventListener('lostpointercapture', onDpadPointerStop);
+      mount.removeEventListener('click', onDpadKeyboardClick);
+      dpadPulseTimers.forEach((timer) => window.clearTimeout(timer));
       mount.removeEventListener('moss-minutes:center-camera', onCenterCamera);
       if (lastNearbyResidentId !== null)
         onNearbyResidentChangeRef.current?.(null);
@@ -9211,7 +9319,7 @@ export function InfiniteWorld({
   return (
     <div ref={mountRef} className="procedural-world absolute inset-0">
       {!photoMode && (
-        <div className="absolute inset-0">
+        <div className="pointer-events-none absolute inset-0">
           <button
             type="button"
             onClick={() =>
@@ -9219,7 +9327,7 @@ export function InfiniteWorld({
                 previous === 'third' ? 'first' : 'third',
               )
             }
-            className="absolute right-3 top-[74px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[78px]"
+            className="pointer-events-auto absolute right-3 top-[74px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[78px]"
             aria-label={
               viewMode === 'third'
                 ? 'Enter first-person view. Click the world to look around.'
@@ -9250,7 +9358,7 @@ export function InfiniteWorld({
                 ? 'Automatic day and night is paused by reduced motion settings'
                 : `${dayCycleAuto ? 'Pause' : 'Resume'} the automatic day and night cycle. Current phase: ${dayPhaseLabel}`
             }
-            className="absolute right-3 top-[122px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] disabled:cursor-not-allowed disabled:opacity-70 sm:right-5 sm:top-[126px]"
+            className="pointer-events-auto absolute right-3 top-[122px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] disabled:cursor-not-allowed disabled:opacity-70 sm:right-5 sm:top-[126px]"
             title={
               motionReduced
                 ? 'Paused for reduced motion'
@@ -9283,7 +9391,7 @@ export function InfiniteWorld({
                 ? 'Park Pip. The timer will keep growing the world.'
                 : 'Let Pip follow active build sites while the timer runs.'
             }
-            className={`absolute right-3 top-[170px] z-30 min-h-11 rounded-lg border px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[174px] ${
+            className={`pointer-events-auto absolute right-3 top-[170px] z-30 min-h-11 rounded-lg border px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[174px] ${
               pipFollowsBuilds
                 ? 'border-[#f5d370]/55 bg-[#36583f]/92 hover:bg-[#3f6849]'
                 : 'border-white/35 bg-[#263426]/78 hover:bg-[#263426]/92'
@@ -9307,7 +9415,7 @@ export function InfiniteWorld({
                   new Event('moss-minutes:center-camera'),
                 )
               }
-              className="absolute right-3 top-[218px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[222px]"
+              className="pointer-events-auto absolute right-3 top-[218px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[222px]"
               aria-label="Center the third-person camera on Pip"
               title="Center Camera on Pip"
             >
@@ -9341,7 +9449,7 @@ export function InfiniteWorld({
               : `${location} · ${travelled}m from arrival`}
           </div>
           <fieldset
-            className="absolute bottom-[116px] right-3 z-30 m-0 grid min-w-0 grid-cols-3 gap-1 border-0 p-0 sm:bottom-[122px] sm:right-5"
+            className="pointer-events-auto absolute bottom-[116px] right-3 z-30 m-0 grid min-w-0 grid-cols-3 gap-1 border-0 p-0 sm:bottom-[122px] sm:right-5"
             aria-label="Move Pip"
           >
             <button

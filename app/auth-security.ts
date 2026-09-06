@@ -1,8 +1,9 @@
 export function isSameOriginMutation(
   request: Request,
   expectedOrigin: string,
+  allowedMethods: readonly string[] = ['POST'],
 ): boolean {
-  if (request.method.toUpperCase() !== 'POST') return false;
+  if (!allowedMethods.includes(request.method.toUpperCase())) return false;
 
   let canonicalOrigin: string;
   try {

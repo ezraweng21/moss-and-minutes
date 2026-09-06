@@ -174,9 +174,8 @@ export function PeacefulAudioControl({
   useEffect(() => {
     const readSavedVolume = window.setTimeout(() => {
       try {
-        const saved = Number(
-          window.localStorage.getItem(MUSIC_VOLUME_STORAGE_KEY),
-        );
+        const stored = window.localStorage.getItem(MUSIC_VOLUME_STORAGE_KEY);
+        const saved = stored === null ? Number.NaN : Number(stored);
         if (Number.isFinite(saved) && saved >= 0 && saved <= 100) {
           setVolume(saved);
         }

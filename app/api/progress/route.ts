@@ -1,4 +1,6 @@
+import { env } from 'cloudflare:workers';
 import { getCurrentUser } from '@/app/auth';
+import { isSameOriginMutation } from '@/app/auth-security';
 import {
   mergeGuestProgressStates,
   normalizeGuestProgressState,
@@ -10,6 +12,7 @@ import {
   completionMetadata,
   normalizeSessionId,
 } from '@/lib/progress-integrity';
+import { resolveApplicationOrigin } from '@/lib/site-config';
 
 export const dynamic = 'force-dynamic';
 
@@ -572,6 +575,17 @@ export async function POST(request: Request) {
       { error: 'Sign in to save progress.' },
       { status: 401, headers: NO_STORE_HEADERS },
     );
+  if (
+    !isSameOriginMutation(
+      request,
+      resolveApplicationOrigin(request.url, env.APP_ORIGIN),
+    )
+  ) {
+    return Response.json(
+      { error: 'This request must come from the Moss & Minutes page.' },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
   try {
     await ensureSchema();
     await ensurePlayer(user);
