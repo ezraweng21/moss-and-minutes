@@ -39,6 +39,7 @@ import {
   worldToChunkCoordinate,
   type WorldChunkFocus,
 } from './world-streaming';
+import { lockOrbitRigToAnchor, setPipOrbitAnchor } from './orbit-camera';
 
 export type PipActivity =
   | 'building'
@@ -1127,7 +1128,7 @@ export function InfiniteWorld({
     renderer.domElement.tabIndex = 0;
     renderer.domElement.setAttribute(
       'aria-label',
-      `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Click the world, then use W A S D or arrow keys to walk Pip. In third person, drag with either mouse button or use the left and right bracket keys to orbit; use the wheel or plus and minus keys to zoom; use Page Up and Page Down to tilt. On touch screens, drag to orbit and pinch to zoom. In first person, click the world to capture the mouse or drag as a fallback; bracket and Page Up or Page Down keys also look around; press Escape to release the mouse.`,
+      `A finite, explorable continent containing ten growing biome districts, currently centered on ${BIOME_BY_ID[config.biome].name}. Click the world, then use W A S D or arrow keys to walk Pip. In third person, Pip stays centered while either mouse button or the left and right bracket keys orbit around him; use the wheel or plus and minus keys to zoom; use Page Up and Page Down to tilt. On touch screens, drag to orbit and pinch to zoom. In first person, click the world to capture the mouse or drag as a fallback; bracket and Page Up or Page Down keys also look around; press Escape to release the mouse.`,
     );
     renderer.domElement.style.touchAction = 'none';
     mount.insertBefore(renderer.domElement, mount.firstChild);
@@ -7824,8 +7825,23 @@ export function InfiniteWorld({
     const desired = new THREE.Vector3();
     const cameraForward = new THREE.Vector3();
     const cameraRight = new THREE.Vector3();
-    const cameraDelta = new THREE.Vector3();
-    const lastPipPosition = pip.root.position.clone();
+    const orbitAnchor = new THREE.Vector3();
+    const orbitScreenPosition = new THREE.Vector3();
+    const lockThirdPersonOrbitToPip = (translateCamera = true) => {
+      setPipOrbitAnchor(orbitAnchor, pip.root.position);
+      lockOrbitRigToAnchor(
+        camera.position,
+        controls.target,
+        orbitAnchor,
+        translateCamera,
+      );
+    };
+    // The old opening shot targeted the district center while Pip spawned several
+    // metres away. Translate the whole camera rig once so the initial view is
+    // already a true Pip-centered orbit rather than requiring a manual reset.
+    lockThirdPersonOrbitToPip();
+    controls.update();
+    renderer.domElement.dataset.cameraSubject = 'pip';
     const onCenterCamera = () => {
       if (viewModeRef.current !== 'third') return;
       const closeView = config.camera === 'explore';
@@ -7834,14 +7850,9 @@ export function InfiniteWorld({
         pip.root.position.y + (closeView ? 8 : 12),
         pip.root.position.z + (closeView ? 15 : 23),
       );
-      controls.target.set(
-        pip.root.position.x,
-        pip.root.position.y + 1.05,
-        pip.root.position.z,
-      );
+      lockThirdPersonOrbitToPip(false);
       controls.update();
-      lastPipPosition.copy(pip.root.position);
-      renderer.domElement.dataset.cameraGesture = 'centered';
+      renderer.domElement.dataset.cameraGesture = 'reset';
       publishCameraState();
     };
     mount.addEventListener('moss-minutes:center-camera', onCenterCamera);
@@ -9076,11 +9087,7 @@ export function InfiniteWorld({
             pip.root.position.y + 5.4,
             pip.root.position.z + Math.cos(firstYaw) * 8.5,
           );
-          controls.target.set(
-            pip.root.position.x,
-            pip.root.position.y + 1.05,
-            pip.root.position.z,
-          );
+          lockThirdPersonOrbitToPip(false);
         }
         previousViewMode = currentViewMode;
       }
@@ -9097,17 +9104,11 @@ export function InfiniteWorld({
       } else {
         controls.enabled = true;
         pip.root.visible = true;
-        cameraDelta.copy(pip.root.position).sub(lastPipPosition);
-        controls.target.add(cameraDelta);
-        camera.position.add(cameraDelta);
-        controls.target.y = THREE.MathUtils.damp(
-          controls.target.y,
-          pip.root.position.y + 1.05,
-          5,
-          delta,
-        );
+        // Translate the camera by the anchor's movement, then overwrite the
+        // target exactly. This preserves the user's orbit/zoom while preventing
+        // target drift during manual walking, build-following, transit, or stairs.
+        lockThirdPersonOrbitToPip();
       }
-      lastPipPosition.copy(pip.root.position);
       const celestialX = Math.cos(solarAngle) * 175;
       const celestialY = 34 + Math.max(-0.08, sunHeight) * 135;
       const celestialZ = Math.sin(solarAngle * 0.42) * 92;
@@ -9157,6 +9158,20 @@ export function InfiniteWorld({
       }
       if (controls.enabled) controls.update();
       renderer.render(scene, camera);
+      if (controls.enabled && diagnosticFrames === 0) {
+        orbitScreenPosition.copy(orbitAnchor).project(camera);
+        renderer.domElement.dataset.orbitPivotScreenX = (
+          (orbitScreenPosition.x + 1) /
+          2
+        ).toFixed(4);
+        renderer.domElement.dataset.orbitPivotScreenY = (
+          (1 - orbitScreenPosition.y) /
+          2
+        ).toFixed(4);
+        renderer.domElement.dataset.orbitTargetError = controls.target
+          .distanceTo(orbitAnchor)
+          .toFixed(4);
+      }
       if (labelsEnabled && frame % performanceProfile.labelFrameStride === 0)
         labelRenderer.render(scene, camera);
       diagnosticFrames += 1;
@@ -9416,11 +9431,11 @@ export function InfiniteWorld({
                 )
               }
               className="pointer-events-auto absolute right-3 top-[218px] z-30 min-h-11 rounded-lg border border-white/35 bg-[#263426]/78 px-3 py-2 text-[9px] font-bold uppercase tracking-[0.1em] text-white shadow-lg backdrop-blur-md transition-colors hover:bg-[#263426]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5d370] sm:right-5 sm:top-[222px]"
-              aria-label="Center the third-person camera on Pip"
-              title="Center Camera on Pip"
+              aria-label="Reset the third-person camera angle around Pip"
+              title="Reset View Around Pip"
             >
-              <span className="sm:hidden">◎ Center</span>
-              <span className="hidden sm:inline">◎ Center on Pip</span>
+              <span className="sm:hidden">◎ Reset</span>
+              <span className="hidden sm:inline">◎ Reset view</span>
             </button>
           )}
           {viewMode === 'first' && (

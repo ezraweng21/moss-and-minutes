@@ -65,7 +65,7 @@ const GUIDE_STEPS: GuideStep[] = [
     details: [
       'WASD moves; Shift runs; M opens the continent map.',
       'Drag with either mouse button—or touch-drag—to orbit; wheel or pinch zooms.',
-      'Center on Pip restores a useful camera angle whenever you get lost.',
+      'Pip stays centered while you orbit; Reset view restores a useful angle whenever you get lost.',
       'First person uses the mouse to look after you enter exploration mode.',
     ],
   },
