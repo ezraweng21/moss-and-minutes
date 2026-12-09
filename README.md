@@ -1,16 +1,14 @@
 # Moss & Minutes
 
-Moss & Minutes is a focus timer that grows one detailed, explorable storybook continent while you work. It is a standalone Vinext/React and Three.js application hosted on Cloudflare Workers; it does not depend on OpenAI Sites or a `chatgpt.site` runtime.
+Moss & Minutes is a focus timer that grows an explorable 3D storybook world while you work. Pick a district, start a session, and watch Pip build. Completed sessions advance that district's town and record your progress.
 
-- Live Worker: https://moss-and-minutes.ezwhallway.workers.dev
-- Source hosting: designed for a private GitHub repository
-- World: one connected, bounded continent roughly 440 metres across
-- Exploration: responsive desktop and touch controls, walk/run movement, first person, and a living day/night cycle
-- Living systems: persistent town projects, resources, neighborhood blueprints, Continental Works, resident commissions, expeditions, discovery hotspots, ecology, festivals, seasons, wildlife, transit, decorating, photo mode, build replay, and optional local spirits
-- Persistence: Cloudflare D1 for signed-in accounts; a full local yearbook, XP profile, recent memories, and world state in browser `localStorage` for guests; automatic guest import and an offline retry outbox protect completed work
-- Authentication: private Google OpenID Connect flow, configured on the production Worker
+**[Play Moss & Minutes](https://moss-and-minutes.ezwhallway.workers.dev/)**
 
-The repository can be private while the Worker URL remains reachable on the web. Repository privacy does not make the website itself private. The current application limits saved accounts with `ALLOWED_EMAILS`; use Cloudflare Access as an additional front-door login if the entire page must be hidden from the public.
+- Try **One-minute build** to preview a district, or start a focus session to build it at your own pace.
+- Explore ten connected districts with desktop and touch controls, a minimap, and a day/night cycle.
+- Play as a guest with progress saved in this browser. Eligible Google accounts can sync progress through Cloudflare D1.
+
+Built with Vinext, React, and Three.js. The live app runs on Cloudflare Workers. See [Local development](#local-development) for setup and [Build and deploy](#build-and-deploy) for the existing manual production workflow.
 
 ## The current experience
 
@@ -197,10 +195,10 @@ Signed world edits are written to a scoped local pending mutation before network
 
 ## Local development
 
-Requirements: Node.js 22.13 or later and a Cloudflare account for D1/OAuth integration.
+Use Node.js 22.13 or later. The Cloudflare account and Google OAuth setup are for remote deployment and account sync.
 
 ```bash
-npm install
+npm ci
 npm run db:migrate:local
 npm run dev
 ```
@@ -297,14 +295,12 @@ Or run the combined project command after migrations are current:
 npm run deploy
 ```
 
-For deployment from the private GitHub repository, add these Actions secrets:
+The manual GitHub Actions deployment uses these repository secrets:
 
 - `CLOUDFLARE_API_TOKEN`: a scoped token that can edit Workers and D1
 - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID
 
-`.github/workflows/deploy.yml` currently uses `workflow_dispatch`, builds the application, applies pending remote D1 migrations, and deploys the Worker. It does not automatically deploy on every push until a `push` trigger is intentionally added. Google credentials stay in Cloudflare Worker secrets and are not copied into GitHub Actions.
-
-The workflow remains manual until `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` have been added to the private repository.
+`.github/workflows/deploy.yml` runs on manual dispatch. It builds the application, applies pending remote D1 migrations, and deploys the Worker. Google credentials are configured as Cloudflare Worker secrets.
 
 For a custom hostname, add a Workers custom domain in Cloudflare, register its exact `/auth/google/callback` URL in Google Cloud, and optionally set `APP_ORIGIN` to that HTTPS origin.
 
