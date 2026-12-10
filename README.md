@@ -2,13 +2,13 @@
 
 Moss & Minutes is a focus timer that grows an explorable 3D storybook world while you work. Pick a district, start a session, and watch Pip build. Completed sessions advance that district's town and record your progress.
 
-**[Play Moss & Minutes](https://moss-and-minutes.ezwhallway.workers.dev/)**
+**[Play Moss & Minutes on GitHub Pages](https://ezraweng21.github.io/moss-and-minutes/)**
 
 - Try **One-minute build** to preview a district, or start a focus session to build it at your own pace.
 - Explore ten connected districts with desktop and touch controls, a minimap, and a day/night cycle.
-- Play as a guest with progress saved in this browser. Eligible Google accounts can sync progress through Cloudflare D1.
+- Play as a guest with progress saved in your browser. Eligible Google accounts can sign in and sync progress on the [cloud app](https://moss-and-minutes.ezwhallway.workers.dev/).
 
-Built with Vinext, React, and Three.js. The live app runs on Cloudflare Workers. See [Local development](#local-development) for setup and [Build and deploy](#build-and-deploy) for the existing manual production workflow.
+Built with React and Three.js. The cloud app uses Vinext and runs on Cloudflare Workers. See [Local development](#local-development) for setup and [Build and deploy](#build-and-deploy) for deployment.
 
 ## The current experience
 
@@ -185,7 +185,7 @@ The `/api/progress` dashboard response always zero-fills all ten district record
 
 ### Guests
 
-The timer, atlas, previews, first-person exploration, per-district chapters, Living Town, seasons, sightings, and decorations work without signing in. A guest's district totals, XP and level, streak activity, 365-day yearbook, discoveries, sixty recent focus memories, and world-system state are saved in that browser's `localStorage`. Older biome-only guest saves migrate into the complete local profile automatically. Guest sessions and discoveries are idempotent and size-bounded. When that browser later signs in, its eligible snapshot is imported with a stable source ID and monotonic revision; repeated or stale retries cannot duplicate it. Guest state still does not independently sync across browsers, and clearing site data removes the local copy.
+The timer, atlas, previews, first-person exploration, per-district chapters, Living Town, seasons, sightings, and decorations work without signing in. A guest's district totals, XP and level, streak activity, 365-day yearbook, discoveries, sixty recent focus memories, and world-system state are saved in that browser's `localStorage`. Older biome-only guest saves migrate into the complete local profile automatically. Guest sessions and discoveries are idempotent and size-bounded. When a guest signs in on the Cloudflare app from the same browser, the app imports its eligible snapshot using a stable source ID and monotonic revision to prevent duplicate imports. GitHub Pages and the cloud app keep separate browser saves. Clearing site data removes that site's local copy.
 
 Running and paused real timers persist under an exact guest/account scope with their stable session ID, duration, selected biome, intention, district-session baseline, remaining time, and wall-clock deadline. A timer started by one account cannot restore or finish under another. A reload restores the timer; an expired timer waits for account progress and world hydration before performing its idempotent completion once.
 
@@ -281,7 +281,9 @@ Raw login-cookie values never enter D1. Only a SHA-256 token hash is stored. OAu
 
 ## Build and deploy
 
-Deploy directly from the checked-out repository:
+GitHub Pages publishes the static guest build from the `codex/github-pages` branch.
+
+Build and deploy the Cloudflare app from the checked-out repository.
 
 ```bash
 npm run build
@@ -332,7 +334,7 @@ npm run deploy              # build and deploy to Cloudflare Workers
 - Seeds vary deterministic terrain and placements across the whole continent, but custom seeds are not separate save slots and are not currently persisted as independent worlds.
 - The twelve-chapter cap applies independently to each district's visual construction progress. Account totals continue beyond twelve sessions in a district.
 - Signed-in progress depends on D1 and correctly configured Google OAuth. Guest progress is local to one browser and is not a substitute for account sync.
-- Guest progress imports automatically after Google sign-in, but the import is intentionally additive: signing back out does not turn the browser into a complete offline copy of every later account session.
+- On the Cloudflare app, guest progress imports automatically after Google sign-in, but the import is intentionally additive: signing back out does not turn the browser into a complete offline copy of every later account session.
 - Completed signed-in sessions are idempotent, retained for long offline retries, and recoverable into Living Town if a world write omits one. Concurrent world edits use revisioned delta rebasing rather than a general CRDT: independent earnings and spending converge, while an ambiguous duplicate purchase is retained as an explicit conflict instead of being applied twice.
 - WebGL and a reasonably modern GPU/browser are required. Auto streams nearby terrain and adapts render resolution, while Saver reduces detail further; extremely old integrated GPUs can still need Saver plus the **Quiet** ecology setting.
 - Residents now have persistent bonds, daily conversations, authored homes, stage-based arrivals, and quest relationships. They do not yet have free-form branching dialogue, personal inventories, autonomous household economies, or a fully simulated social network. Transit follows four fixed routes rather than a general routing network.
