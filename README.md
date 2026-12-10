@@ -10,6 +10,10 @@ Moss & Minutes is a focus timer that grows an explorable 3D storybook world whil
 
 Built with React and Three.js. The cloud app uses Vinext and runs on Cloudflare Workers. See [Local development](#local-development) for setup and [Build and deploy](#build-and-deploy) for deployment.
 
+## Why I built this
+
+I sometimes get bored while studying, so I wanted a timer that gave me something to look forward to. Watching Pip build while I focus makes each session feel more rewarding. When the timer ends, I can explore what I helped build.
+
 ## The current experience
 
 The earlier infinite-world experiment has been replaced by a deliberately bounded continent. Ten authored districts occupy permanent positions on one continuous terrain surface, with blended terrain transitions, physical territory borders, biome-specific height rules, materials, ecology, atmosphere, and staged landmarks. The expanded terrain is roughly 440 metres across and adds 25–50 metre mountain massing, linked ridge chains, deep basins, ravines, waterways, cliffs, islands, dunes, and a volcanic caldera. Pip can walk or run between districts; selecting a district from the atlas starts the view there.
